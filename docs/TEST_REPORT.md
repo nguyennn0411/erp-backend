@@ -1,0 +1,108 @@
+# Báo cáo kiểm thử
+
+_Chạy ngày 2026-11-29 trên Windows 11, Java 21.0.11, Node 26, Docker Desktop 29.9. Mọi kết quả là từ lần chạy thực tế._
+
+## Phase 2 — HRM & Projects
+
+| Bộ test | Lệnh | Kết quả |
+|---|---|---|
+| Backend toàn bộ (Phase 1 + 2: unit, integration Testcontainers, Modulith verify) | `mvnw verify` (erp-backend) | **90/90 PASS** |
+| Frontend typecheck | `npm run typecheck` | PASS |
+| Frontend lint | `npx eslint src` | 0 lỗi, 6 cảnh báo `react-hooks/incompatible-library` (React Hook Form `watch`, đã chấp nhận từ Phase 1) |
+| Vitest | `npm test` | **24/24 PASS** |
+| Production build | `npm run build` | PASS (28 route) |
+| Docker images + migration nâng cấp | `docker compose --profile app up -d --build --wait` | PASS — V5–V13 áp thành công lên database **đang có dữ liệu Phase 1**, mọi container healthy |
+| E2E Playwright trên **image Docker production** (localhost:3000) | `npm run test:e2e` | **4/4 PASS** (3 Phase 1 + 1 Phase 2) |
+
+### Backend Phase 2 (mới: 23 test)
+| Lớp | Số test | Nội dung |
+|---|---|---|
+| `OrganizationEmployeesIT` | 5 | Cây phòng ban, mã trùng 409, chống vòng 422, xóa khi còn con/nhân viên 409, sơ đồ tổ chức + headcount, chức danh; **Trưởng phòng theo phạm vi chỉ thấy nhân viên phòng mình (kể cả phòng con)**, 403 với phòng khác; thông tin nhạy cảm ẩn với Trưởng phòng, HR sửa được, **CCCD lưu mã hóa `v1:`**, không xuất hiện trong audit và CSV; nhân viên thường 403; tự phục vụ (xem hồ sơ, sửa liên hệ, không sửa được hồ sơ HR); liên kết tài khoản trùng 409; vòng quản lý 422; nghỉ việc cần ngày; gán vai trò phạm vi phòng ban + xóa phòng ban gỡ gán vai trò |
+| `HrWorkflowIT` | 6 | Chấm công vào/ra theo múi giờ công ty (đi muộn), chấm 2 lần 409, chấm công thủ công cần lý do + audit, không cho ngày tương lai, tổng hợp; **đơn nghỉ: duyệt bởi Trưởng phòng đúng phạm vi**, trùng ngày 409, không ngày làm việc 422, Trưởng phòng khác 403, từ chối cần lý do, số ngày phép còn lại, vượt định mức 422, **không tự duyệt**, nhân viên không thu hồi đơn đã duyệt; **kỳ lương**: HR không có quyền lương, tính lương có nghỉ không lương (38.000.000 gross, 4.200.000 BH, 2.010.000 thuế, 31.790.000 thực lĩnh), thưởng tính lại, Kế toán gửi duyệt nhưng không duyệt được (403), Trưởng tài chính duyệt, khóa sau duyệt, phiếu lương tự phục vụ, xuất CSV, đánh dấu đã chi, **audit không chứa số tiền**; **người gửi không tự duyệt kỳ lương** (422), trả lại có lý do, kỳ trùng 409; KPI: nhân viên không tự giao, Trưởng phòng giao, nhân viên tự cập nhật, điểm có trọng số 68.0; **cô lập tenant** cho nhân viên/phòng ban/đơn nghỉ/kỳ lương/lương (404) và payload tham chiếu phòng ban công ty khác bị từ chối |
+| `ProjectsTasksIT` | 4 | Nhân viên không tạo được dự án; PM tạo dự án, thêm MEMBER/VIEWER; **thành viên tạo và giao việc** (WEB-1); VIEWER bình luận được nhưng không tạo/chuyển; người ngoài dự án 404; giao cho người ngoài dự án 400; MEMBER chuyển TODO→IN_PROGRESS→IN_REVIEW nhưng **không được DONE (422)**, PM hoàn thành; tiến độ dự án; lịch sử; phụ thuộc chống vòng + chặn hoàn thành; công việc con (1 cấp) chặn hoàn thành cha; checklist; **Kanban move** sắp xếp lại cột, MEMBER không kéo việc của người khác (403); dự án đã đóng chỉ đọc; không xóa dự án có việc; AUDITOR chỉ đọc; phạm vi PROJECT không hợp lệ 400; cô lập tenant dự án/công việc/bình luận |
+| `PayrollCalculatorTest` | 5 | Thuế lũy tiến qua mọi bậc, tháng đủ công có người phụ thuộc + phụ cấp không chịu thuế, làm tròn HALF_UP theo VND, thu nhập tính thuế không âm, trần BH, kiểm tra biểu thuế |
+| `HrDomainTest` | 3 | Ngày công (cuối tuần, ngày lễ, T2–T7), điểm KPI có trần và bỏ KPI hủy, luật chuyển trạng thái công việc |
+| `MigrationIT`, `ModularityTest`, `CompanyRbacIT` | (cập nhật) | 66 quyền; 13 module verify không vòng phụ thuộc |
+
+### Frontend Phase 2
+- `features/hr/hr.test.ts` (4): dựng cây phòng ban, schema phòng ban, nhân viên nghỉ việc cần ngày, định dạng giờ/kỳ.
+- **E2E `phase2.spec.ts`** (dữ liệu thật, image production): tạo công ty → phòng ban → sơ đồ tổ chức → nhân viên → sửa CCCD (hiển thị cho Owner) → đơn nghỉ thay nhân viên → **duyệt từ hàng chờ** → thiết lập lương → **tạo kỳ lương** (1 phiếu) → gửi duyệt → nút Duyệt không hiển thị cho người gửi (tách biệt nhiệm vụ) → tạo dự án → thêm công việc trên Kanban (WEB-1) → **chuyển cột** → bình luận → lịch sử có "đã chuyển trạng thái".
+
+### Lỗi thật phát hiện & đã sửa trong Phase 2
+- `Map.of().get(null)` ném NPE khi nhân viên chưa có chức danh/quản lý → dùng `HashMap` (test tạo nhân viên).
+- PostgreSQL không suy ra kiểu tham số ngày `null` (`? is null`) → cờ boolean/giá trị biên thay cho tham số ngày null.
+- Jackson 3 từ chối thiếu trường nguyên thủy (`boolean halfDay`, `int dependents`…) → dùng kiểu bao (`Boolean`, `Integer`).
+- **CORS trên stack Docker:** truy cập trực tiếp `http://localhost:3000` bị API từ chối (403) vì origin không có trong allowlist (ảnh hưởng cả Phase 1 trên Docker; smoke test Phase 1 bằng curl không gửi Origin nên không lộ) → thêm `ERP_CORS_ALLOWED_ORIGINS` (mặc định `https://localhost,http://localhost:3000`).
+
+### Giới hạn / chưa kiểm chứng
+- Kéo thả Kanban bằng chuột chưa có test tự động (E2E dùng menu "Chuyển sang" cùng API `move`; logic sắp xếp được test ở backend). Bố cục giao diện Phase 2 chưa được rà soát trực quan bằng ảnh chụp.
+- CI GitHub Actions chưa chạy (chưa có remote); Caddy/Prometheus chưa khởi động thử.
+- Giá trị thuế/BH mặc định chưa được kế toán xác nhận.
+
+---
+
+
+## Phase 1 — Foundation
+
+| Bộ test | Lệnh | Kết quả |
+|---|---|---|
+| Backend unit + integration + Modulith | `mvnw verify` (erp-backend) | **67/67 PASS** |
+| Frontend typecheck | `npm run typecheck` | PASS |
+| Frontend lint | `npx eslint src` | 0 lỗi, 2 cảnh báo (xem dưới) |
+| Frontend component/form/API-client | `npm test` (Vitest) | **20/20 PASS** |
+| Frontend production build | `npm run build` | PASS (12 route) |
+| E2E Playwright (stack thật: Next dev + API + Postgres + Redis) | `npm run test:e2e` | **3/3 PASS** |
+| Docker images | `docker compose --profile app build` | PASS (api 458 MB, web 303 MB) |
+| Smoke test stack Docker (profile prod) | `docker compose --profile app up --wait` + curl qua Next proxy | PASS (api/web/postgres/redis healthy, login + /me/companies OK) |
+| Kiểm tra thủ công trên trình duyệt | — | Đăng nhập bootstrap admin → bắt buộc đổi mật khẩu → tạo công ty → dashboard → tạo chi nhánh → thêm thành viên mới với vai trò Nhân viên: OK |
+
+## Backend (Testcontainers PostgreSQL 18 + Redis 8, Spring Security filter chain thật)
+
+| Lớp | Số test | Nội dung |
+|---|---|---|
+| `TotpServiceTest` | 5 | Vector RFC 6238, Base32, cửa sổ ±1, chống replay, otpauth URI |
+| `PasswordPolicyTest` | 4 | Độ dài, chữ+số, không chứa tên email |
+| `SecretEncryptorTest` | 4 | AES-GCM round-trip, IV ngẫu nhiên, phát hiện sửa đổi, sai khóa |
+| `PermissionEvaluatorTest` | 5 | `manage` bao hàm, grant toàn công ty vs chi nhánh, super admin, thiếu tenant |
+| `AuditCsvTest` | 1 | Quote RFC 4180, chống formula injection |
+| `ModularityTest` | 3 | Phát hiện module, `ApplicationModules.verify()`, sinh tài liệu module |
+| `MigrationIT` | 5 | Migration sạch, 21 quyền seed, audit append-only, trigger chặn gán vai trò khác tenant, email lowercase |
+| `AuthenticationIT` | 14 | Cookie HttpOnly/SameSite, không lộ hash/secret, 401, khóa sau 5 lần sai (423), email không tồn tại trả cùng lỗi, rate limit 429, CSRF (thiếu/sai token 403, luồng double-submit thật), logout, bắt buộc đổi mật khẩu, đổi mật khẩu thu hồi phiên khác, Super Admin vô hiệu hóa → thu hồi phiên + chặn đăng nhập, chặn non-admin, bootstrap admin, lỗi validation dạng problem+json |
+| `MfaIT` | 6 | Secret lưu mã hóa, đăng nhập 2 bước + phiên chờ chưa được xác thực + xoay session id + chống replay mã, verify khi không có phiên chờ, quá 5 lần sai, recovery code dùng 1 lần, tắt MFA cần mật khẩu + mã |
+| `CompanyRbacIT` | 13 | Chỉ Super Admin tạo công ty, mã trùng 409, Owner + 12 vai trò, CRUD chi nhánh + optimistic lock + mã trùng + tìm tiếng Việt + sort allowlist, nhân viên chỉ đọc (403), vai trò phạm vi chi nhánh, chống leo thang đặc quyền, quyền không tồn tại/vai trò hệ thống/vai trò đang dùng, giữ Owner cuối cùng, tạm khóa thu hồi truy cập ngay, cập nhật công ty + chính sách bắt buộc MFA, audit + xuất CSV, dashboard số liệu thật |
+| `TenantIsolationIT` | 7 | Đổi header sang công ty khác → 403 trên mọi endpoint, ID của tenant khác → 404 (get/update/delete chi nhánh, thành viên, vai trò), ID ngoại lai trong payload bị từ chối, danh sách công ty/audit chỉ của tenant mình, người dùng thuộc 2 công ty chỉ thấy dữ liệu công ty đang chọn, bị xóa khỏi công ty mất quyền ngay trên phiên cũ, header thiếu/sai |
+
+**Lỗi thật được test phát hiện và đã sửa:** hạ cấp Owner cuối cùng (bỏ vai trò OWNER của chính mình) từng thành công vì kiểm tra chạy sau khi đã xóa assignment — đã sửa trong `MembershipService.replaceRoles` (test `companyMustKeepAnActiveOwner`).
+
+## Frontend (Vitest + Testing Library, jsdom)
+- `lib/api.test.ts` (4): header CSRF + `X-Company-Id`, `noCompany`, parse problem details → `ApiError`, tự lấy CSRF token khi thiếu.
+- `lib/i18n/i18n.test.ts` (3): mặc định tiếng Việt, nội suy, fallback en→vi.
+- `features/forms.test.ts` (5): schema Zod khớp ràng buộc backend (login, mật khẩu, chi nhánh, công ty, vai trò).
+- `features/auth/login-form.test.tsx` (4): validation phía client, lỗi backend được dịch, chuyển sang bước MFA và đăng nhập, chuyển hướng bắt buộc đổi mật khẩu.
+- `components/common/data-table.test.tsx` (4): sort phía server, empty/error state, chọn tất cả cho bulk action, phân trang.
+
+## E2E (Playwright, Chromium, dữ liệu thật)
+1. Trang được bảo vệ chuyển về `/login` khi chưa đăng nhập.
+2. Sai mật khẩu hiển thị lỗi tiếng Việt.
+3. Super Admin tạo công ty mới → dashboard của công ty → tạo chi nhánh → Ctrl+K tìm thấy chi nhánh qua API → audit có `branch.created` → **chuyển sang công ty khác không còn thấy chi nhánh** → đăng xuất, phiên bị hủy phía server.
+
+## Ánh xạ với 14 luồng bắt buộc
+| # | Luồng | Trạng thái |
+|---|---|---|
+| 1 | Đăng nhập và MFA | ✅ AuthenticationIT, MfaIT, LoginForm test, E2E |
+| 2 | Tạo công ty, tạo phòng ban | ✅ CompanyRbacIT, OrganizationEmployeesIT, E2E phase2 |
+| 3 | Tạo nhân viên, cấp quyền | ✅ OrganizationEmployeesIT (phạm vi phòng ban, quyền thông tin nhạy cảm), E2E phase2 |
+| 4 | Ngăn truy cập dữ liệu công ty khác | ✅ TenantIsolationIT (7), MigrationIT trigger |
+| 13 | Đổi công ty không rò rỉ dữ liệu | ✅ TenantIsolationIT + E2E |
+| 5 | Tạo và giao công việc | ✅ ProjectsTasksIT, E2E phase2 |
+| 6 | Tạo và duyệt đơn nghỉ | ✅ HrWorkflowIT, E2E phase2 |
+| 7 | Tạo và duyệt kỳ lương | ✅ HrWorkflowIT (duyệt bởi người khác, tách biệt nhiệm vụ); E2E phase2 tạo + gửi duyệt |
+| 8–12, 14 | Shopify, đồng bộ đơn, kho, mua hàng, thu chi, idempotency webhook | Phase 3–5 |
+
+## Giới hạn / chưa kiểm chứng
+- **GitHub Actions CI** (`.github/workflows/ci.yml`) đã viết nhưng **chưa chạy** — repo chưa có remote GitHub.
+- E2E chạy với Next **dev server**; với image Docker chỉ mới smoke test bằng curl (chưa chạy Playwright trên image).
+- Caddy HTTPS (`--profile proxy`) và Prometheus (`--profile monitoring`) chưa được khởi động thử.
+- Profile `storage` (MinIO): không pull được image `minio/minio` / `quay.io/minio/minio` (registry từ chối truy cập ẩn danh) — cần chọn image S3 khác trước Phase 6.
+- Chưa có load test, chưa có security review độc lập (Phase 7).
+- 2 cảnh báo lint chấp nhận được: `<img>` cho QR (data URL, `next/image` không có lợi ích) và React Compiler bỏ qua component dùng `form.watch` của React Hook Form.

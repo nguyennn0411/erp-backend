@@ -1,0 +1,130 @@
+spring:
+  application:
+    name: company-erp-api
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${ERP_DB_URL:jdbc:postgresql://localhost:5432/erp}
+    username: ${ERP_DB_USER:erp}
+    password: ${ERP_DB_PASSWORD:}
+    hikari:
+      maximum-pool-size: ${ERP_DB_POOL_SIZE:20}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate          # schema is owned by Flyway; never update/create
+    properties:
+      hibernate:
+        jdbc.time_zone: UTC
+        jdbc.batch_size: 50
+        order_inserts: true
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    validate-on-migrate: true
+  data:
+    redis:
+      host: ${ERP_REDIS_HOST:localhost}
+      port: ${ERP_REDIS_PORT:6379}
+      password: ${ERP_REDIS_PASSWORD:}
+  session:
+    timeout: ${ERP_SESSION_TIMEOUT:8h}
+    data:
+      redis:
+        namespace: erp:session
+        repository-type: indexed  # enables revoking all sessions of a user
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration
+  modulith:
+    detection-strategy: com.company.erp.shared.config.ModuleDetectionStrategy
+
+server:
+  port: ${ERP_API_PORT:8080}
+  forward-headers-strategy: native
+  shutdown: graceful
+  error:
+    include-stacktrace: never
+    include-message: never
+  servlet:
+    session:
+      cookie:
+        name: ERP_SESSION
+        http-only: true
+        secure: ${ERP_SECURE_COOKIES:false}
+        same-site: lax
+        path: /
+
+management:
+  server:
+    port: ${ERP_MANAGEMENT_PORT:8081}
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,modulith
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+  info:
+    env:
+      enabled: false
+
+springdoc:
+  api-docs:
+    enabled: ${ERP_API_DOCS_ENABLED:true}
+  swagger-ui:
+    path: /swagger-ui.html
+
+erp:
+  security:
+    encryption-key: ${ERP_ENCRYPTION_KEY:}
+    mfa-issuer: Company ERP Pro
+    max-failed-logins: 5
+    lockout-minutes: 15
+    api-docs-public: ${ERP_API_DOCS_PUBLIC:false}
+    secure-cookies: ${ERP_SECURE_COOKIES:false}
+  cors:
+    allowed-origins: ${ERP_CORS_ALLOWED_ORIGINS:http://localhost:3000}
+  bootstrap:
+    admin-email: ${ERP_BOOTSTRAP_ADMIN_EMAIL:}
+    admin-password: ${ERP_BOOTSTRAP_ADMIN_PASSWORD:}
+    admin-name: ${ERP_BOOTSTRAP_ADMIN_NAME:System Administrator}
+  rate-limit:
+    enabled: true
+    login-per-ip-per-window: 30
+    login-per-account-per-window: 10
+    login-window-minutes: 15
+    api-per-minute: 600
+  company:
+    self-service-creation: ${ERP_COMPANY_SELF_SERVICE:false}
+
+logging:
+  level:
+    root: INFO
+    org.hibernate.SQL: WARN
+
+---
+spring:
+  config:
+    activate:
+      on-profile: prod
+logging:
+  structured:
+    format:
+      console: ecs
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+server:
+  servlet:
+    session:
+      cookie:
+        secure: true
+erp:
+  security:
+    secure-cookies: true

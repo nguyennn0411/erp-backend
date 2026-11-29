@@ -1,0 +1,97 @@
+# Database — PostgreSQL 18
+
+_Cập nhật: Phase 2. Schema do Flyway sở hữu (`src/main/resources/db/migration`), Hibernate chỉ `validate`._
+
+## Quy ước
+- Khóa chính `uuid` (sinh ở ứng dụng), `created_at` / `updated_at` `timestamptz` (UTC), `version bigint` cho optimistic locking ở aggregate root.
+- Dữ liệu thuộc công ty có `company_id` + FK `ON DELETE CASCADE`; mọi truy vấn nghiệp vụ lọc theo `company_id`.
+- Không lưu tiền bằng float: tiền `numeric(19,2)` + mã tiền tệ ISO 4217 của kỳ lương, `BigDecimal` ở ứng dụng; số lượng KPI `numeric(19,4)`.
+- Email lưu chữ thường (CHECK), unique.
+
+## Migrations
+| Version | File | Nội dung |
+|---|---|---|
+| V1 | `V1__identity.sql` | `users`, `user_recovery_codes` |
+| V2 | `V2__company.sql` | `companies`, `branches` |
+| V3 | `V3__access_control.sql` | `permissions` (+ seed 21 quyền), `roles`, `role_permissions`, `company_memberships`, `role_assignments`, trigger cô lập tenant |
+| V4 | `V4__audit.sql` | `audit_logs` + trigger append-only |
+| V5 | `V5__organization.sql` | `departments`, `positions`, unique `(company_id,id)` cho branches |
+| V6 | `V6__employees.sql` | `employees` |
+| V7 | `V7__attendance.sql` | `work_schedules`, `holidays`, `attendance_records` |
+| V8 | `V8__leave.sql` | `leave_types` (+ seed cho công ty hiện có), `leave_requests` |
+| V9 | `V9__payroll.sql` | `payroll_policies`, `employee_compensations`, `payroll_runs`, `payroll_lines` |
+| V10 | `V10__kpi.sql` | `kpi_goals`, `kpi_check_ins` |
+| V11 | `V11__projects.sql` | `projects`, `project_members`, `project_milestones` |
+| V12 | `V12__tasks.sql` | `tasks`, `task_assignments`, `task_checklist_items`, `task_comments`, `task_dependencies`, `task_activities` |
+| V13 | `V13__hr_projects_permissions.sql` | 45 quyền Phase 2 + gán cho vai trò hệ thống của công ty hiện có |
+
+## Bảng
+
+### identity
+- **users** — `email` (unique, lowercase), `full_name`, `password_hash` (BCrypt), `status` ACTIVE/DISABLED, `super_admin`, `must_change_password`, `mfa_enabled`, `mfa_secret_enc` / `mfa_pending_secret_enc` (AES-256-GCM, `v1:` prefix), `mfa_last_used_step` (chống replay TOTP), `failed_login_attempts`, `locked_until`, `last_login_at`, `password_changed_at`, `locale`. CHECK: bật MFA ⇒ có secret.
+- **user_recovery_codes** — `user_id` FK cascade, `code_hash` (SHA-256), `used_at`. Index một phần trên mã chưa dùng.
+
+### company
+- **companies** — `code` (unique, không phân biệt hoa thường), `name`, `legal_name`, `tax_code`, liên hệ, `base_currency` (ISO 4217), `timezone` (IANA), `default_locale`, `fiscal_year_start_month` (1–12), `require_mfa`, `status` ACTIVE/SUSPENDED/ARCHIVED, `created_by`.
+- **branches** — `company_id`, `code` (unique trong công ty), `name`, địa chỉ, `status` ACTIVE/INACTIVE. Index `(company_id, status)`.
+
+### access
+- **permissions** — `code` PK = `resource:action` (CHECK), `module`, `resource`, `action` ∈ {read,create,update,delete,approve,export,manage}.
+- **roles** — theo công ty, `code` unique trong công ty, `system_role`.
+- **role_permissions** — (role_id, permission_code) FK tới catalog.
+- **company_memberships** — (company_id, user_id) unique, `status` ACTIVE/SUSPENDED, `job_title`, `joined_at`. Một người dùng thuộc nhiều công ty.
+- **role_assignments** — membership × role × `scope_type` (COMPANY/BRANCH/DEPARTMENT/STORE/WAREHOUSE/PROJECT) × `scope_id`. CHECK: COMPANY ⇔ `scope_id IS NULL`. Unique index có xử lý NULL. `role_id ON DELETE RESTRICT`. **Trigger `trg_role_assignment_tenant`** từ chối vai trò không cùng công ty với membership.
+
+### audit
+- **audit_logs** — `company_id` (null cho sự kiện đăng nhập/nền tảng), `actor_user_id`, `actor_email`, `action`, `resource_type`, `resource_id`, `summary`, `details jsonb`, `ip_address`, `user_agent`, `created_at`. Không FK (log tồn tại sau khi đối tượng bị xóa). Index `(company_id, created_at desc)`, `(actor_user_id, created_at desc)`, `(company_id, action)`. **Trigger append-only** chặn UPDATE/DELETE.
+
+### Phase 2 — mẫu cô lập tenant ở mức DB
+Từ V5, mọi bảng theo công ty có `UNIQUE (company_id, id)` và bảng con tham chiếu bằng **khóa ngoại kép** `(company_id, <x>_id)` → DB tự từ chối liên kết chéo công ty (vd nhân viên công ty A vào phòng ban công ty B). Cột tham chiếu tùy chọn dùng `ON DELETE SET NULL (<cột>)` (PostgreSQL 15+) để không xóa nhầm `company_id`.
+
+### organization (V5)
+- **departments** — cây phòng ban: `parent_id` (FK kép, RESTRICT; ứng dụng chặn vòng lặp), `branch_id`, `code` unique/công ty, `manager_user_id` → users, `status`.
+- **positions** — chức danh: `code` unique/công ty, `level` 1–20, `department_id` tùy chọn.
+
+### employees (V6)
+- **employees** — tách khỏi tài khoản đăng nhập; `user_id` tùy chọn (unique/công ty) cho tự phục vụ. Thông tin công việc (mã, phòng ban, chức danh, quản lý trực tiếp `manager_id` tự tham chiếu, loại hợp đồng, trạng thái PROBATION/ACTIVE/ON_LEAVE/TERMINATED, ngày vào/nghỉ). Thông tin nhạy cảm: ngày sinh, liên hệ cá nhân, địa chỉ, `national_id_enc`, `bank_account_enc` (**AES-256-GCM**), người liên hệ khẩn cấp. CHECK: TERMINATED ⇒ có ngày nghỉ việc; ngày nghỉ ≥ ngày vào. **Không có lương** ở bảng này.
+
+### attendance (V7)
+- **work_schedules** — 1 dòng/công ty: giờ bắt đầu/kết thúc, phút cho phép muộn, ngày làm việc (mặc định T2–T6, 08:30–17:30, 10 phút; dùng mặc định nếu chưa cấu hình).
+- **holidays** — ngày lễ (unique công ty + ngày), loại khỏi ngày công.
+- **attendance_records** — unique (công ty, nhân viên, ngày); `check_in_at/check_out_at` (timestamptz), `status` PRESENT/LATE/ABSENT, `source` SELF/MANUAL, `worked_minutes`, `note` (bắt buộc với MANUAL ở ứng dụng).
+
+### leave (V8)
+- **leave_types** — `paid`, `annual_quota` (null = không giới hạn). Seed cho mọi công ty: ANNUAL (12 ngày, có lương), SICK (BHXH chi trả, không lương công ty), UNPAID.
+- **leave_requests** — `start_date/end_date`, `half_day` (CHECK chỉ 1 ngày), `days numeric(5,1)` tính theo lịch làm việc + ngày lễ, `status` PENDING/APPROVED/REJECTED/CANCELLED, người/thời điểm/ghi chú quyết định. Kiểm tra định mức được tuần tự hóa bằng `pg_advisory_xact_lock` theo nhân viên.
+
+### payroll (V9) — quyền `payroll:*` riêng
+- **payroll_policies** — tỷ lệ BH người lao động (mặc định 10,5%), trần lương đóng BH, giảm trừ bản thân/người phụ thuộc (mặc định 15,5 tr / 6,2 tr), biểu thuế lũy tiến `jsonb` (mặc định 7 bậc). *Giá trị khởi tạo — kế toán phải đối chiếu quy định hiện hành.*
+- **employee_compensations** — 1 dòng/nhân viên: lương cơ bản, phụ cấp chịu thuế/không chịu thuế, lương đóng BH, số người phụ thuộc.
+- **payroll_runs** — unique (công ty, kỳ); DRAFT → SUBMITTED → APPROVED → PAID (SUBMITTED → DRAFT khi trả lại); tổng tiền, người gửi/duyệt.
+- **payroll_lines** — phiếu lương từng nhân viên, snapshot mã/tên, công chuẩn/ngày công, mọi khoản tiền `numeric(19,2)`, unique (kỳ, nhân viên).
+
+### kpi (V10)
+- **kpi_goals** — nhân viên × kỳ (`YYYY`, `YYYY-MM`, `YYYY-Qn`, CHECK regex), chỉ tiêu > 0, thực hiện, trọng số (0,100], hướng HIGHER/LOWER_IS_BETTER, trạng thái.
+- **kpi_check_ins** — lịch sử cập nhật tiến độ (append-only ở ứng dụng).
+
+### projects (V11) & tasks (V12)
+- **projects** — `code` (A–Z0–9, tiền tố mã công việc), trạng thái, ưu tiên, ngày, phòng ban, `owner_user_id`, `task_seq` (cấp số công việc, khóa dòng), bộ đếm `task_total/task_done`.
+- **project_members** — vai trò trong dự án MANAGER/MEMBER/VIEWER, unique (dự án, user).
+- **project_milestones** — mốc, hạn, OPEN/DONE.
+- **tasks** — `number` unique/dự án (mã `WEB-12`), `parent_id` (1 cấp công việc con), trạng thái TODO/IN_PROGRESS/IN_REVIEW/DONE/CANCELLED, ưu tiên, ngày, ước lượng giờ, `position` (thứ tự Kanban). Index bảng Kanban `(project_id, status, position)`.
+- **task_assignments** (nhiều người thực hiện), **task_checklist_items**, **task_comments**, **task_dependencies** (CHECK không tự phụ thuộc; ứng dụng chặn vòng), **task_activities** (`details jsonb`, lịch sử).
+- FK `tasks → projects` RESTRICT: không xóa dự án đã có công việc.
+
+### Quyền (V13)
+45 quyền mới (department, position, employee, employee_private, attendance, leave, payroll, kpi, project) và gán cho vai trò hệ thống của **các công ty đã tồn tại** (OWNER nhận toàn bộ), trùng với `RoleTemplates` cho công ty mới.
+
+## Dữ liệu bootstrap
+- 21 quyền Phase 1 (seed trong V3) + 45 quyền Phase 2 (V13).
+- Super Admin đầu tiên tạo lúc khởi động từ `ERP_BOOTSTRAP_ADMIN_EMAIL/PASSWORD` nếu chưa có Super Admin (không có mật khẩu trong migration), buộc đổi mật khẩu.
+- Khi tạo công ty: 12 vai trò hệ thống + membership Owner (cùng transaction).
+
+## Kiểm thử migration
+`MigrationIT` (Testcontainers PostgreSQL 18 sạch): tất cả migration V1–V13 SUCCESS, không pending, catalog 66 quyền, audit append-only, trigger cô lập tenant, CHECK email lowercase. Hibernate `validate` khớp schema khi context khởi động.
+
+## Sao lưu
+`infrastructure/backup/backup.ps1` (`pg_dump -Fc`) và `restore.ps1`. Luôn sao lưu `ERP_ENCRYPTION_KEY` cùng bản dump.

@@ -1,0 +1,20 @@
+management:
+  server:
+    port: ""   # same port as the app during tests
+
+erp:
+  security:
+    # test-only key (32 zero-ish bytes) - never used outside automated tests
+    encryption-key: dGVzdC1vbmx5LWtleS0wMTIzNDU2Nzg5YWJjZGVmMDE=
+  bootstrap:
+    admin-email: bootstrap-admin@erp.test
+    admin-password: Bootstrap-Pass-2026
+  rate-limit:
+    login-per-ip-per-window: 100000
+    login-per-account-per-window: 10
+    api-per-minute: 100000
+
+logging:
+  level:
+    org.testcontainers: WARN
+    com.github.dockerjava: WARN

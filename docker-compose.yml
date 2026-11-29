@@ -1,0 +1,125 @@
+# Company ERP Pro - local / single-host deployment.
+#   Dev (infra only):   docker compose up -d postgres redis
+#   Full stack:         docker compose --profile app up -d --build
+#   With HTTPS proxy:   docker compose --profile app --profile proxy up -d --build
+# Secrets come from .env (copy .env.example, run scripts/setup-env.ps1). Never commit .env.
+name: company-erp-pro
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${ERP_DB_NAME:-erp}
+      POSTGRES_USER: ${ERP_DB_USER:-erp}
+      POSTGRES_PASSWORD: ${ERP_DB_PASSWORD:?set ERP_DB_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./infrastructure/backup:/backup
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${ERP_REDIS_PASSWORD:?set ERP_REDIS_PASSWORD in .env}"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$${REDIS_PASSWORD}\" --no-auth-warning ping | grep PONG"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    environment:
+      REDIS_PASSWORD: ${ERP_REDIS_PASSWORD}
+
+  # S3-compatible private object storage (used from Phase 6 documents).
+  # OPEN ITEM (Phase 6): on 2026-11-29 neither minio/minio (Docker Hub) nor quay.io/minio/minio could be pulled
+  # anonymously; choose a maintained S3-compatible image (or a managed S3 bucket) before enabling this profile.
+  minio:
+    image: quay.io/minio/minio:latest
+    profiles: ["storage"]   # not used before Phase 6 (documents)
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${ERP_S3_ACCESS_KEY:-erp-minio}
+      MINIO_ROOT_PASSWORD: ${ERP_S3_SECRET_KEY:?set ERP_S3_SECRET_KEY in .env}
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - miniodata:/data
+
+  api:
+    build: .
+    profiles: ["app"]
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    environment:
+      SPRING_PROFILES_ACTIVE: ${ERP_SPRING_PROFILE:-prod}
+      ERP_DB_URL: jdbc:postgresql://postgres:5432/${ERP_DB_NAME:-erp}
+      ERP_DB_USER: ${ERP_DB_USER:-erp}
+      ERP_DB_PASSWORD: ${ERP_DB_PASSWORD}
+      ERP_REDIS_HOST: redis
+      ERP_REDIS_PASSWORD: ${ERP_REDIS_PASSWORD}
+      ERP_ENCRYPTION_KEY: ${ERP_ENCRYPTION_KEY:?set ERP_ENCRYPTION_KEY in .env}
+      ERP_BOOTSTRAP_ADMIN_EMAIL: ${ERP_BOOTSTRAP_ADMIN_EMAIL:-}
+      ERP_BOOTSTRAP_ADMIN_PASSWORD: ${ERP_BOOTSTRAP_ADMIN_PASSWORD:-}
+      ERP_SECURE_COOKIES: ${ERP_SECURE_COOKIES:-true}
+      # Browser origins allowed to call the API through the web proxy: the public HTTPS URL and, for local use, the
+      # web container port itself (requests reach the API with the browser Origin header).
+      ERP_CORS_ALLOWED_ORIGINS: ${ERP_CORS_ALLOWED_ORIGINS:-https://localhost,http://localhost:3000}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8081/actuator/health/readiness | grep -q UP"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    expose: ["8080", "8081"]
+
+  web:
+    build:
+      # The frontend lives in its own repository, cloned next to this one (override with ERP_FRONTEND_DIR).
+      context: ${ERP_FRONTEND_DIR:-../erp-frontend}
+      args:
+        ERP_API_URL: http://api:8080
+    profiles: ["app"]
+    restart: unless-stopped
+    depends_on:
+      api: { condition: service_healthy }
+    ports:
+      - "127.0.0.1:3000:3000"
+
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["proxy"]
+    restart: unless-stopped
+    depends_on: [web]
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./infrastructure/docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+
+  prometheus:
+    image: prom/prometheus:latest
+    profiles: ["monitoring"]
+    volumes:
+      - ./infrastructure/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "127.0.0.1:9090:9090"
+
+volumes:
+  pgdata:
+  redisdata:
+  miniodata:
+  caddydata:

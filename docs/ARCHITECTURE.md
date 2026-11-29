@@ -1,0 +1,92 @@
+# Kiến trúc — Company ERP Pro
+
+_Cập nhật: Phase 1 (2026-11-29)_
+
+## 1. Tổng quan
+
+```
+Browser ──HTTPS──> Caddy ──> Next.js (web:3000) ──rewrite /api/*──> Spring Boot (api:8080) ──> PostgreSQL 18
+                                                                          │                └──> Redis 8 (sessions, rate limit)
+                                                                          └─ :8081 actuator (internal only) <── Prometheus
+```
+
+- Trình duyệt chỉ nói chuyện với **một origin**. Next.js proxy `/api/*` sang API (`next.config.ts › rewrites`), nên cookie phiên là first-party và không cần CORS ở luồng chuẩn (vẫn có CORS allowlist cho trường hợp khác origin).
+- Frontend là "client-rendered admin app": mọi dữ liệu nghiệp vụ được tải qua TanStack Query từ API thật. Không có dữ liệu giả.
+
+## 2. Backend: Modular Monolith (Spring Modulith)
+
+Phát hiện module tùy biến (`shared/config/ModuleDetectionStrategy`, cấu hình `spring.modulith.detection-strategy`): `com.company.erp.shared` + mỗi package con của `com.company.erp.modules`. `ModularityTest` chạy `ApplicationModules.verify()` (không vòng phụ thuộc, không truy cập package nội bộ của module khác) và sinh sơ đồ PlantUML vào `target/modulith-docs`.
+
+| Module | Trách nhiệm | API công khai (package gốc) | Phụ thuộc |
+|---|---|---|---|
+| `shared` (OPEN) | Security config, `AccessControl` port, `TenantContext`, lỗi RFC 9457, phân trang, `AuditEvent`/`AuditPublisher`, `SecretEncryptor` (AES-GCM), `RateLimiter` (Redis), `BaseEntity` | tất cả | — |
+| `identity` | Tài khoản, mật khẩu, đăng nhập 2 bước, MFA TOTP + recovery codes, phiên, quản trị tài khoản nền tảng | `UserDirectory` | shared |
+| `company` | Công ty (tenant), cấu hình, chi nhánh | `CompanyDirectory`, `CompanyCreatedEvent`, `BranchDeletedEvent` | shared |
+| `access` | Danh mục quyền, vai trò, thành viên, gán vai trò theo phạm vi, xác thực tenant mỗi request, `PermissionEvaluator` | `MemberStatistics` | shared, identity, company |
+| `audit` | Ghi & truy vấn nhật ký append-only, xuất CSV | `AuditQueries` | shared |
+| `organization` | Phòng ban (cây), chức danh, phân quyền theo phòng ban (gồm phòng ban con) | `OrganizationDirectory`, `DepartmentAccess` | shared, access, company |
+| `employees` | Hồ sơ nhân viên (thông tin công việc + thông tin nhạy cảm mã hóa), tự phục vụ, sơ đồ tổ chức | `EmployeeDirectory`, `EmployeeAccess` | shared, organization, access, company |
+| `attendance` | Lịch làm việc, ngày lễ, chấm công vào/ra, chấm công thủ công | `WorkCalendar`, `AttendanceStatistics` | shared, employees, company |
+| `leave` | Loại nghỉ, đơn nghỉ, phê duyệt, số ngày phép | `LeaveDirectory` | shared, employees, attendance, company, access |
+| `payroll` | Lương nhân viên, chính sách thuế/BH, kỳ lương, phiếu lương | `PayrollStatistics` | shared, employees, attendance, leave, company, access |
+| `kpi` | Mục tiêu KPI, cập nhật tiến độ, chấm điểm | — | shared, employees, access |
+| `projects` | Dự án, thành viên dự án, mốc, quyền theo dự án | `ProjectDirectory` | shared, access, organization |
+| `tasks` | Công việc, công việc con, checklist, phụ thuộc, bình luận, lịch sử, Kanban | `TaskStatistics` | shared, projects, access |
+| `analytics` | Dashboard từ dữ liệu thật | — | shared, access, company, audit, employees, attendance, leave, payroll, projects, tasks |
+
+**Không vòng phụ thuộc:** `company` cần kiểm tra quyền nhưng không phụ thuộc `access` — nó dùng interface `shared.security.AccessControl` mà `access` cài đặt. Ngược lại, `access` phản ứng với `CompanyCreatedEvent` (đồng bộ, cùng transaction) để tạo 12 vai trò hệ thống + thành viên Owner, nên một công ty không bao giờ tồn tại mà thiếu chủ sở hữu.
+
+Bố cục nội bộ module: `api/` (controller + DTO record), `application/` (service, transaction, phân quyền), `domain/` (entity JPA), `repository/`. Controller không chứa nghiệp vụ; entity không bao giờ được trả trực tiếp (DTO record riêng).
+
+## 3. Kiến trúc xác thực & phiên
+
+Lựa chọn: **session phía server (Spring Session Redis, repository `indexed`)**, không dùng JWT.
+
+- Lý do: thu hồi tức thời (đổi mật khẩu → hủy mọi phiên khác; Super Admin vô hiệu hóa tài khoản → hủy toàn bộ phiên), không lộ token cho JavaScript, mở rộng ngang được vì phiên ở Redis.
+- Cookie `ERP_SESSION`: HttpOnly, SameSite=Lax, Secure (prod), cấu hình tường minh trong `SessionCookieConfig` (không phụ thuộc servlet container).
+- CSRF: `csrf.spa()` — cookie `XSRF-TOKEN` (đọc được bởi JS) + header `X-XSRF-TOKEN`. Frontend tự lấy token qua `GET /api/v1/auth/csrf` khi thiếu.
+- Đăng nhập 2 bước: `POST /auth/login` → nếu bật MFA, phiên chỉ giữ marker `MfaPending` (5 phút, tối đa 5 lần nhập sai), **chưa** có principal; `POST /auth/mfa/verify` mới tạo phiên xác thực. Session id được xoay (chống fixation).
+- MFA: TOTP RFC 6238 (SHA1/30s/6 số, cửa sổ ±1), chống replay bằng `mfa_last_used_step`; secret mã hóa AES-256-GCM; 10 recovery code (SHA-256, dùng 1 lần).
+- Mật khẩu: BCrypt (DelegatingPasswordEncoder, tự nâng cấp hash), chính sách 12–128 ký tự, có chữ và số, không chứa tên email. Tài khoản do admin tạo / bootstrap bắt buộc đổi mật khẩu — **chặn ở backend** (`PasswordChangeRequiredInterceptor`).
+- Chống brute force: khóa 15 phút sau 5 lần sai (DB) + rate limit Redis theo IP và theo tài khoản; rate limit API toàn cục theo IP. Phản hồi không phân biệt email tồn tại hay không (có cân bằng thời gian BCrypt).
+
+## 4. Đa công ty & phân quyền
+
+- **Tenant được chọn bằng header `X-Company-Id`**. `TenantInterceptor` (module access) kiểm tra trên **mọi request**: công ty ACTIVE, người dùng có membership ACTIVE (hoặc là Super Admin), chính sách `require_mfa` của công ty; rồi nạp _grants_ (quyền × phạm vi) **chỉ của công ty đó** vào `TenantContext`. Thu hồi thành viên/tạm khóa có hiệu lực ngay ở request kế tiếp.
+- `company_id` **không bao giờ** đọc từ body. Mọi repository nghiệp vụ lọc theo `company_id` (`findByIdAndCompanyId`) → ID của tenant khác trả **404** (chống IDOR).
+- **RBAC + resource-level:** quyền `resource:action` (read/create/update/delete/approve/export/manage; `manage` bao hàm mọi action). Vai trò thuộc từng công ty; gán vai trò với phạm vi `COMPANY`, `BRANCH`, `DEPARTMENT` hoặc `PROJECT` (STORE/WAREHOUSE kích hoạt ở Phase 3–4). Module sở hữu tài nguyên phạm vi cung cấp `ScopeTargetValidator` (port trong shared) để access kiểm tra phạm vi mà không phụ thuộc ngược; xóa phòng ban/dự án phát `ScopedResourceDeletedEvent` để gỡ gán vai trò. Ví dụ: Trưởng chi nhánh chỉ thấy/sửa chi nhánh của mình; Trưởng phòng gán theo phòng ban "Kinh doanh" quản lý cả "Kinh doanh / Miền Bắc".
+- Kiểm tra quyền nằm ở **application service** (`access.require(...)`), không dựa vào ẩn menu. UI chỉ ẩn nút cho trải nghiệm.
+- **Chống leo thang đặc quyền** (`PermissionGuard`): chỉ được cấp/thu hồi vai trò chứa quyền mà bản thân có ở phạm vi công ty. Vai trò OWNER bất biến; công ty luôn phải còn ≥1 Owner hoạt động.
+- 13 vai trò: Super Admin (cờ toàn nền tảng) + 12 vai trò hệ thống mỗi công ty (Owner, CEO, Department/Project/HR/Finance/Sales/Warehouse Manager, Accountant, Employee, Auditor, Guest). Template chỉ tham chiếu quyền của module đã tồn tại; phase sau bổ sung quyền bằng migration.
+- **Defence in depth ở DB:** trigger chặn gán vai trò của công ty khác; CHECK scope; audit log append-only.
+
+## 5. Quy ước API
+
+- Prefix `/api/v1`. JSON. Thành công: resource/DTO trực tiếp; danh sách: `{items,page,size,totalElements,totalPages}` (page bắt đầu từ 0, size ≤ 100, sort theo allowlist `field,asc|desc`).
+- Lỗi: RFC 9457 `application/problem+json` với `code` ổn định (frontend dịch theo `errors.<code>`), `errors[]` cho lỗi field, `details` khi cần. Không bao giờ trả stacktrace.
+- Optimistic locking: các lệnh cập nhật gửi `version`; lệch phiên bản → `409 CONCURRENT_MODIFICATION`.
+
+## 6. Audit
+
+Module phát `AuditEvent` qua `AuditPublisher` → `AuditService` ghi **cùng transaction** (rollback nghiệp vụ thì không có log giả). Ghi IP, user-agent, actor, company, before/after (không bao giờ chứa mật khẩu/token/lương). Bảng có trigger chặn UPDATE/DELETE. Xuất CSV có chống CSV/formula injection và BOM UTF-8.
+
+## 7. Frontend
+
+- `providers/session-provider.tsx`: phiên, danh sách công ty, công ty đang chọn (localStorage, xác thực lại với API), quyền hiệu lực. Mọi query dữ liệu công ty dùng key `["c", companyId, ...]`; đổi công ty → `removeQueries(["c"])` để không thể hiển thị dữ liệu công ty cũ.
+- `lib/api.ts`: fetch wrapper (CSRF, `X-Company-Id`, parse problem+json → `ApiError`, 401 → về /login).
+- `lib/i18n`: từ điển `vi` (mặc định) / `en` (fallback vi), chuyển ngôn ngữ không reload.
+- UI: sidebar 13 nhóm (nhóm chưa triển khai hiển thị khóa + Phase dự kiến, không có trang giả), topbar (company switcher, Ctrl+K global search trên dữ liệu thật, theme, ngôn ngữ, user menu), breadcrumbs, DataTable (TanStack Table v9, sort/pagination phía server, chọn nhiều + bulk action), skeleton, empty/error state, toast, confirm dialog. Light/Dark/System, responsive (sidebar dạng Sheet trên mobile).
+
+## 8. Vận hành
+
+Docker Compose (profiles `app`, `proxy`, `monitoring`, `storage`), Caddy HTTPS + HSTS, actuator chỉ ở cổng nội bộ 8081 (health/readiness/prometheus/modulith), structured logging ECS ở profile `prod`, `ddl-auto=validate` (Flyway sở hữu schema), backup/restore `pg_dump` script, CI GitHub Actions (API verify, web typecheck/lint/test/build, E2E trên compose).
+
+## 9. Phase 2 — HRM & Projects
+
+- **Nhân viên ≠ tài khoản:** hồ sơ nhân viên có thể liên kết với một thành viên công ty (`user_id`) để dùng Cổng nhân viên. "Self" là khái niệm tường minh (`EmployeeAccess.isSelf`), không phải quyền ngầm.
+- **Ba tầng dữ liệu nhân sự:** thông tin công việc (`employee:*`, theo phòng ban), thông tin cá nhân nhạy cảm (`employee_private:*`, CCCD/số tài khoản mã hóa AES-256-GCM), lương (`payroll:*`, module riêng, chỉ phạm vi công ty). Vai trò HR mặc định **không** có quyền lương.
+- **Phê duyệt:** đơn nghỉ do người có `leave:approve` của phòng ban nhân viên duyệt, không tự duyệt đơn của mình; kỳ lương: người gửi duyệt không thể duyệt (tách biệt nhiệm vụ). Phê duyệt tập trung (Approval Center) ở Phase 5.
+- **Tính lương:** `PayrollCalculator` thuần (BigDecimal, HALF_UP theo số lẻ của tiền tệ). Ngày công: "đủ công trừ nghỉ không lương" hoặc "theo chấm công + nghỉ có lương", tỷ lệ theo ngày vào/nghỉ việc trong kỳ. Thuế/BH lấy từ chính sách công ty (giá trị mặc định cần kế toán xác nhận).
+- **Dự án:** vai trò hiệu lực = max(vai trò thành viên dự án, quyền RBAC công ty/phạm vi dự án). VIEWER xem + bình luận; MEMBER tạo việc, làm việc được giao/tự tạo (TODO ↔ IN_PROGRESS ↔ IN_REVIEW); MANAGER hoàn thành, hủy, mở lại. Không hoàn thành khi còn phụ thuộc hoặc công việc con đang mở. Dự án đã đóng chỉ đọc.
+- **Kanban:** kéo thả HTML5 + menu "Chuyển sang" (bàn phím/thiết bị cảm ứng); API `POST /tasks/{id}/move` đổi trạng thái (theo luật chuyển) và sắp xếp lại cột phía server.
+- Đính kèm tệp cho công việc chờ phân hệ Tài liệu/S3 (Phase 6) — UI ghi rõ.
