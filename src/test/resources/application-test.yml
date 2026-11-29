@@ -13,6 +13,14 @@ erp:
     login-per-ip-per-window: 100000
     login-per-account-per-window: 10
     api-per-minute: 100000
+  # test-only Shopify app pointing at the in-process FakeShopify (support/FakeShopify.java)
+  shopify:
+    client-id: test-client-id
+    client-secret: test-client-secret-not-real
+    redirect-uri: https://erp.test/api/v1/shopify/oauth/callback
+    webhook-base-url: https://erp.test
+    api-base-url: http://localhost:47613
+    jobs-enabled: false
 
 logging:
   level:

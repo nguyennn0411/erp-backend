@@ -1,6 +1,6 @@
 # Database — PostgreSQL 18
 
-_Cập nhật: Phase 2. Schema do Flyway sở hữu (`src/main/resources/db/migration`), Hibernate chỉ `validate`._
+_Cập nhật: Phase 3. Schema do Flyway sở hữu (`src/main/resources/db/migration`), Hibernate chỉ `validate`._
 
 ## Quy ước
 - Khóa chính `uuid` (sinh ở ứng dụng), `created_at` / `updated_at` `timestamptz` (UTC), `version bigint` cho optimistic locking ở aggregate root.
@@ -24,6 +24,8 @@ _Cập nhật: Phase 2. Schema do Flyway sở hữu (`src/main/resources/db/migr
 | V11 | `V11__projects.sql` | `projects`, `project_members`, `project_milestones` |
 | V12 | `V12__tasks.sql` | `tasks`, `task_assignments`, `task_checklist_items`, `task_comments`, `task_dependencies`, `task_activities` |
 | V13 | `V13__hr_projects_permissions.sql` | 45 quyền Phase 2 + gán cho vai trò hệ thống của công ty hiện có |
+| V14 | `V14__commerce.sql` | `stores`, `shopify_connections`, `shopify_oauth_states`, `shopify_webhook_events`, `sync_jobs`, `products`, `product_variants`, `store_product_listings`, `store_variant_listings`, `customers`, `customer_store_links`, `orders`, `order_items` |
+| V15 | `V15__commerce_permissions.sql` | 19 quyền Phase 3 (store, product, customer, order) + gán vai trò hệ thống |
 
 ## Bảng
 
@@ -85,13 +87,24 @@ Từ V5, mọi bảng theo công ty có `UNIQUE (company_id, id)` và bảng con
 ### Quyền (V13)
 45 quyền mới (department, position, employee, employee_private, attendance, leave, payroll, kpi, project) và gán cho vai trò hệ thống của **các công ty đã tồn tại** (OWNER nhận toàn bộ), trùng với `RoleTemplates` cho công ty mới.
 
+### commerce (V14) — Shopify là nguồn gốc của dữ liệu cửa hàng, ERP sở hữu danh mục/CRM
+- **stores** — `code` unique/công ty, `shop_domain` (CHECK `*.myshopify.com`, **unique toàn hệ thống** khi đang kết nối), `connection_status`, `sync_enabled`, `sync_interval_minutes` (5–1440), `last_synced_at`, `last_error`.
+- **shopify_connections** — 1/cửa hàng: `access_token_enc`, `refresh_token_enc` (AES-256-GCM), hạn của từng token, scopes, api_version, con trỏ đồng bộ `products/customers/orders_synced_at`. Giữ lại sau khi gỡ (token bị xóa) để nhận `shop/redact`.
+- **shopify_oauth_states** — `state_hash` (SHA-256, unique), công ty, người dùng, shop, `expires_at`, `used_at` (dùng 1 lần).
+- **shopify_webhook_events** — `webhook_id` **unique** (idempotency), topic, shop, `resource_gid`, `payload` (chỉ webhook tuân thủ, xóa sau xử lý), trạng thái.
+- **sync_jobs** — loại FULL_SYNC/INCREMENTAL_SYNC/REGISTER_WEBHOOKS/WEBHOOK, trạng thái, `attempts`/`max_attempts`, `run_after`, `locked_until`, `last_error`, `stats jsonb`. Index một phần cho job đến hạn; **unique một phần** (store, type) cho job đồng bộ đang chờ.
+- **products** / **product_variants** — danh mục nội bộ; `sku` unique/công ty (khóa ghép đa cửa hàng).
+- **store_product_listings** / **store_variant_listings** — niêm yết theo cửa hàng: `external_id` (GID) unique/cửa hàng, tiêu đề, trạng thái, giá `numeric(19,2)`, tồn Shopify, `deleted_at`.
+- **customers** — CRM: `email` chữ thường unique/công ty (khóa gộp), nguồn INTERNAL/SHOPIFY, trạng thái ACTIVE/INACTIVE/REDACTED. **customer_store_links** — GID khách theo cửa hàng (unique), số đơn, chi tiêu, `redacted_at`.
+- **orders** / **order_items** — `external_id` unique/cửa hàng, khách (SET NULL), email, trạng thái thanh toán/giao hàng, tổng tiền, hoàn tiền, thời điểm; dòng hàng liên kết biến thể nội bộ (SET NULL).
+
 ## Dữ liệu bootstrap
-- 21 quyền Phase 1 (seed trong V3) + 45 quyền Phase 2 (V13).
+- 21 quyền Phase 1 (V3) + 45 quyền Phase 2 (V13) + 19 quyền Phase 3 (V15) = 85.
 - Super Admin đầu tiên tạo lúc khởi động từ `ERP_BOOTSTRAP_ADMIN_EMAIL/PASSWORD` nếu chưa có Super Admin (không có mật khẩu trong migration), buộc đổi mật khẩu.
 - Khi tạo công ty: 12 vai trò hệ thống + membership Owner (cùng transaction).
 
 ## Kiểm thử migration
-`MigrationIT` (Testcontainers PostgreSQL 18 sạch): tất cả migration V1–V13 SUCCESS, không pending, catalog 66 quyền, audit append-only, trigger cô lập tenant, CHECK email lowercase. Hibernate `validate` khớp schema khi context khởi động.
+`MigrationIT` (Testcontainers PostgreSQL 18 sạch): tất cả migration V1–V15 SUCCESS, không pending, catalog 85 quyền, audit append-only, trigger cô lập tenant, CHECK email lowercase. Hibernate `validate` khớp schema khi context khởi động.
 
 ## Sao lưu
 `infrastructure/backup/backup.ps1` (`pg_dump -Fc`) và `restore.ps1`. Luôn sao lưu `ERP_ENCRYPTION_KEY` cùng bản dump.

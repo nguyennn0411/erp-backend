@@ -19,6 +19,7 @@ import com.company.erp.modules.employees.EmployeeDirectory;
 import com.company.erp.modules.leave.LeaveDirectory;
 import com.company.erp.modules.payroll.PayrollStatistics;
 import com.company.erp.modules.projects.ProjectDirectory;
+import com.company.erp.modules.sales.SalesStatistics;
 import com.company.erp.modules.tasks.TaskStatistics;
 import com.company.erp.shared.security.AccessControl;
 
@@ -42,7 +43,7 @@ class DashboardController {
 
     record Summary(UUID companyId, String companyName, String baseCurrency, MemberStatistics.Stats members,
             CompanyDirectory.BranchStats branches, double mfaAdoptionRate, Hr hr, Work work, Long payrollAwaitingApproval,
-            List<AuditQueries.AuditEntry> recentActivity, Instant generatedAt) {
+            List<SalesStatistics.StoreSales> sales30d, List<AuditQueries.AuditEntry> recentActivity, Instant generatedAt) {
     }
 
     private final AccessControl access;
@@ -55,10 +56,11 @@ class DashboardController {
     private final PayrollStatistics payroll;
     private final ProjectDirectory projects;
     private final TaskStatistics tasks;
+    private final SalesStatistics sales;
 
     DashboardController(AccessControl access, MemberStatistics memberStats, CompanyDirectory companies, AuditQueries audit,
             EmployeeDirectory employees, LeaveDirectory leave, AttendanceStatistics attendance, PayrollStatistics payroll,
-            ProjectDirectory projects, TaskStatistics tasks) {
+            ProjectDirectory projects, TaskStatistics tasks, SalesStatistics sales) {
         this.access = access;
         this.memberStats = memberStats;
         this.companies = companies;
@@ -69,6 +71,7 @@ class DashboardController {
         this.payroll = payroll;
         this.projects = projects;
         this.tasks = tasks;
+        this.sales = sales;
     }
 
     @GetMapping("/summary")
@@ -89,8 +92,11 @@ class DashboardController {
         Work work = new Work(tasks.myOpenTasks(companyId), tasks.myOverdueTasks(companyId, today),
                 access.has("project:read") ? projects.countActive(companyId) : visibleActive());
         Long payrollPending = access.has("payroll:approve") ? payroll.pendingApprovals(companyId) : null;
+        // company-wide sales only for company-wide order readers (store-scoped users see their stores on the sync dashboard)
+        List<SalesStatistics.StoreSales> sales30d = access.has("order:read")
+                ? sales.byStore(companyId, Instant.now().minus(java.time.Duration.ofDays(30)), Instant.now()) : null;
         return new Summary(companyId, company.name(), company.baseCurrency(), stats, companies.branchStats(companyId),
-                Math.round(mfaRate * 1000) / 1000.0, hr, work, payrollPending, recent, Instant.now());
+                Math.round(mfaRate * 1000) / 1000.0, hr, work, payrollPending, sales30d, recent, Instant.now());
     }
 
     private long visibleActive() {

@@ -100,6 +100,16 @@ erp:
     api-per-minute: 600
   company:
     self-service-creation: ${ERP_COMPANY_SELF_SERVICE:false}
+  # Shopify app (Dev Dashboard / Partner app). Without client id + secret + redirect URI the connect flow is
+  # disabled (API answers SHOPIFY_NOT_CONFIGURED). Secrets only via environment variables.
+  shopify:
+    client-id: ${ERP_SHOPIFY_CLIENT_ID:}
+    client-secret: ${ERP_SHOPIFY_CLIENT_SECRET:}
+    scopes: ${ERP_SHOPIFY_SCOPES:read_products,read_orders,read_customers}
+    api-version: ${ERP_SHOPIFY_API_VERSION:2026-10}
+    redirect-uri: ${ERP_SHOPIFY_REDIRECT_URI:}
+    webhook-base-url: ${ERP_SHOPIFY_WEBHOOK_BASE_URL:}
+    jobs-enabled: ${ERP_JOBS_ENABLED:true}
 
 logging:
   level:

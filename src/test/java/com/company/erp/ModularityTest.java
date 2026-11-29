@@ -17,7 +17,8 @@ class ModularityTest {
         assertThat(modules.stream().map(ApplicationModule::getIdentifier).map(Object::toString))
                 .contains("shared", "modules.identity", "modules.company", "modules.access", "modules.audit",
                         "modules.analytics", "modules.organization", "modules.employees", "modules.attendance", "modules.leave",
-                        "modules.payroll", "modules.kpi", "modules.projects", "modules.tasks");
+                        "modules.payroll", "modules.kpi", "modules.projects", "modules.tasks", "modules.stores", "modules.shopify",
+                        "modules.products", "modules.customers", "modules.sales");
     }
 
     @Test

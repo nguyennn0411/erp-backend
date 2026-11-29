@@ -1,6 +1,6 @@
 # API — v1
 
-_Cập nhật: Phase 2. OpenAPI đầy đủ: `/v3/api-docs`, Swagger UI `/swagger-ui.html` (bật khi `ERP_API_DOCS_PUBLIC=true`, tắt ở profile prod)._
+_Cập nhật: Phase 3. OpenAPI đầy đủ: `/v3/api-docs`, Swagger UI `/swagger-ui.html` (bật khi `ERP_API_DOCS_PUBLIC=true`, tắt ở profile prod)._
 
 **Xác thực:** cookie `ERP_SESSION`. **CSRF:** mọi POST/PUT/PATCH/DELETE gửi header `X-XSRF-TOKEN` = cookie `XSRF-TOKEN` (lấy bằng `GET /auth/csrf`). **Tenant:** endpoint theo công ty cần header `X-Company-Id` (thiếu → `400 COMPANY_CONTEXT_REQUIRED`; không có quyền truy cập → `403 COMPANY_ACCESS_DENIED`). **Lỗi:** RFC 9457 + `code`.
 
@@ -165,3 +165,51 @@ Phạm vi "@phòng ban" = quyền gán toàn công ty **hoặc** gán theo phòn
 
 ## Dashboard (bổ sung)
 `hr` (nhân sự, đơn nghỉ chờ duyệt, đã chấm công hôm nay — theo quyền), `work` (việc của tôi đang mở/quá hạn, dự án đang chạy), `payrollAwaitingApproval` (chỉ với `payroll:approve`). Không có số liệu tiền lương.
+
+---
+
+# Phase 3 — Shopify & Commerce
+
+"@cửa hàng" = quyền toàn công ty **hoặc** gán theo phạm vi STORE của cửa hàng đó.
+
+## Stores — `/api/v1/stores`
+| Method | Path | Quyền |
+|---|---|---|
+| GET | `/stores` | `store:read` (danh sách lọc theo phạm vi) |
+| GET / PUT / DELETE | `/stores/{id}` | `store:read` / `store:update` @cửa hàng / `store:delete` (`STORE_CONNECTED` nếu chưa ngắt) |
+| POST | `/stores` | `store:create` (cửa hàng chưa kết nối) |
+| GET | `/stores/{id}/connection` | `store:read` @cửa hàng — không bao giờ trả token |
+| POST | `/stores/{id}/sync` `{full}` | `store:update` @cửa hàng → 202 + job (`STORE_NOT_CONNECTED` 422) |
+| POST | `/stores/{id}/disconnect` | `store:manage` @cửa hàng — thu hồi ở Shopify (best effort), xóa token |
+| GET | `/stores/{id}/sync-jobs?status`, `/stores/{id}/webhook-events` | `store:read` @cửa hàng |
+| POST | `/sync-jobs/{id}/retry` | `store:update` @cửa hàng (chỉ job FAILED/CANCELLED) |
+| GET | `/sync/dashboard` | `store:read` — trạng thái, job 24h, lỗi gần đây, bán hàng 30 ngày theo cửa hàng |
+
+## Shopify
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/shopify/status` | `{configured, apiVersion, scopes, webhooksEnabled, jobsEnabled}` (không lộ bí mật) |
+| POST | `/shopify/oauth/start` `{shopDomain, storeId?, storeName?}` | `store:manage` → `{authorizeUrl, expiresAt}`; `INVALID_SHOP_DOMAIN` 400, `SHOP_ALREADY_CONNECTED` 409, `SHOPIFY_NOT_CONFIGURED` 503 |
+| GET | `/shopify/oauth/callback?code&hmac&shop&state&timestamp` | Redirect URI (trình duyệt, cần phiên của người bắt đầu) → 302 `/shopify/stores/{id}?connected=1` hoặc `?error=OAUTH_STATE_INVALID|OAUTH_HMAC_INVALID|INVALID_SHOP_DOMAIN|OAUTH_EXPIRED|OAUTH_EXCHANGE_FAILED` |
+| POST | `/shopify/webhooks` | Công khai, HMAC `X-Shopify-Hmac-Sha256` trên raw body (401 nếu sai), 200 cho mọi giao hợp lệ kể cả giao lặp (`X-Shopify-Webhook-Id`). Topic: `products/create|update|delete`, `orders/create|updated|cancelled|paid|fulfilled`, `customers/create|update`, `app/uninstalled`, `customers/data_request`, `customers/redact`, `shop/redact` |
+
+## Products — `/api/v1/products`
+| GET | `?q(tên/SKU)&status&storeId&page&size&sort=name|status|updatedAt` | `product:read` |
+|---|---|---|
+| GET | `/{id}` | `product:read` — biến thể + niêm yết từng cửa hàng (giá, tồn Shopify) |
+| PUT | `/{id}` `{name, description, vendor, productType, status, version}` | `product:update` (dữ liệu nội bộ) |
+
+## Customers — `/api/v1/customers`
+| GET | `?q&status&source&storeId&page&size&sort` | `customer:read` |
+|---|---|---|
+| GET / POST / PUT / DELETE | `/{id}` | `customer:read/create/update/delete` (`CUSTOMER_EMAIL_TAKEN` 409; khách đồng bộ không xóa được; khách REDACTED không sửa được) |
+| GET | `/export` | `customer:export` (CSV) |
+
+## Orders — `/api/v1/orders` (chỉ đọc)
+| GET | `?storeId&customerId&financialStatus&fulfillmentStatus&from&to&q&page&size&sort=placedAt|totalPrice|name` | `order:read` @cửa hàng (lọc theo phạm vi; `storeId` ngoài phạm vi → 403) |
+|---|---|---|
+| GET | `/{id}` | `order:read` @cửa hàng — dòng hàng + liên kết biến thể nội bộ |
+| GET | `/export` | `order:export` (CSV) |
+
+## Dashboard (bổ sung)
+`sales30d`: theo cửa hàng — số đơn, doanh thu, hoàn tiền, AOV, tỷ lệ hoàn (không tính đơn hủy); chỉ với `order:read` toàn công ty.

@@ -60,6 +60,41 @@ Xem [API.md](API.md) mục Phase 2.
 - Thông báo (email/chuông) khi giao việc, duyệt đơn — Phase 6.
 - Giá trị mặc định thuế TNCN/BH chỉ là khởi tạo, **cần kế toán xác nhận** theo quy định hiện hành.
 - Bản dịch tiếng Anh cho Phase 2 chưa có (fallback tiếng Việt).
-- CI GitHub Actions vẫn chưa chạy (chưa có remote).
+- CI GitHub Actions: repo đã có remote GitHub nhưng kết quả chạy chưa được kiểm tra.
 
-### Bước tiếp theo — Phase 3 (Shopify & Commerce)
+## Phase 3 — Shopify & Commerce ✅ (2026-11-29, kết nối Shopify thật: BLOCKED)
+
+### Chức năng đã hoàn thành
+- **Cửa hàng (stores):** nhiều cửa hàng/công ty, mã/tên, trạng thái kết nối, cấu hình tự đồng bộ + chu kỳ; phân quyền **theo cửa hàng** (phạm vi STORE, vd Trưởng kinh doanh của 1 shop chỉ thấy shop đó và đơn của nó).
+- **Shopify OAuth (authorization code grant):** state ngẫu nhiên 256-bit, lưu hash, dùng 1 lần, hết hạn 10 phút, gắn với người bắt đầu; kiểm tra HMAC callback (hex), tên miền shop (regex neo 2 đầu + khớp state), timestamp (chống replay); đổi code lấy **offline token có hạn** (`expiring=1`) + refresh token; một shop chỉ kết nối vào một cửa hàng.
+- **Token:** mã hóa AES-256-GCM khi lưu, không bao giờ trả ra API/log; tự refresh trước hạn 60 giây dưới khóa dòng (không xoay song song), **lưu cặp token mới (rotation)** trước khi dùng; refresh hết hạn → cửa hàng ERROR, cần kết nối lại.
+- **GraphQL Admin API 2026-10:** sản phẩm + biến thể, khách hàng, đơn hàng + dòng hàng; phân trang cursor; tránh field deprecated; **throttle** theo bucket chi phí (chờ theo restoreRate), 429/5xx retry với backoff.
+- **Đồng bộ:** toàn bộ (khi kết nối / thủ công) và gia tăng (theo lịch, `updated_at:>` có cửa sổ chồng lấn; khách hàng chồng 1 ngày vì bộ lọc theo ngày), thủ công từ UI, lịch sử job, chạy lại job lỗi.
+- **Job nền:** hàng đợi trong PostgreSQL (`sync_jobs`), claim bằng `FOR UPDATE SKIP LOCKED` (chạy được nhiều instance), enqueue idempotent (1 job chờ/loại/cửa hàng), retry backoff 30s→30 phút tối đa 5 lần, khôi phục job của worker chết; bộ lập lịch gia tăng.
+- **Webhook:** HMAC base64 trên **raw body**, 401 khi sai; **idempotent theo X-Shopify-Webhook-Id** (unique), trả 200 nhanh rồi xử lý bất đồng bộ bằng cách đọc lại tài nguyên qua GraphQL (không phụ thuộc thứ tự payload); đơn cũ hơn bản đã lưu bị bỏ qua; đăng ký webhook qua `webhookSubscriptionCreate` (`uri`) khi có URL public.
+- **Gỡ cài đặt & thu hồi:** `app/uninstalled` và nút "Ngắt kết nối" (gọi thu hồi quyền ở Shopify, best effort) → xóa token, hủy job chờ, cửa hàng DISCONNECTED; dữ liệu đã đồng bộ được giữ.
+- **Tuân thủ quyền riêng tư:** `customers/redact` (xóa dữ liệu cá nhân khách + email trên đơn), `shop/redact` (xóa dữ liệu cá nhân của shop, xóa kết nối), `customers/data_request` (ghi nhận + audit, không ghi PII); payload chỉ giữ tới khi xử lý.
+- **Sản phẩm:** danh mục nội bộ + niêm yết theo cửa hàng (tiêu đề, trạng thái, giá, tồn theo Shopify); **ghép theo SKU** giữa các cửa hàng (không tạo trùng); sửa tên/trạng thái nội bộ.
+- **Khách hàng (CRM):** khách nội bộ (CRUD, xuất CSV) + khách đồng bộ, **gộp trùng theo email**, liên kết từng cửa hàng với số đơn/chi tiêu Shopify; đồng bộ không ghi đè dữ liệu ERP.
+- **Đơn hàng:** chỉ đọc (Shopify là nguồn gốc), lọc theo cửa hàng/khách/trạng thái thanh toán, chi tiết dòng hàng liên kết biến thể nội bộ, xuất CSV.
+- **Phân tích:** bảng điều khiển đồng bộ (trạng thái, job 24h, lỗi gần đây, đơn/doanh thu/AOV/tỷ lệ hoàn 30 ngày theo cửa hàng), dashboard có khối bán hàng 30 ngày.
+
+### Nguồn dữ liệu gốc (source of truth)
+| Dữ liệu | Nguồn gốc | ERP |
+|---|---|---|
+| Niêm yết sản phẩm theo cửa hàng (tiêu đề, trạng thái, giá, tồn Shopify) | Shopify | chỉ đọc |
+| Đơn hàng, dòng hàng, trạng thái thanh toán/giao hàng, hoàn tiền | Shopify | chỉ đọc |
+| Hồ sơ khách trên Shopify, số đơn/chi tiêu theo cửa hàng | Shopify | chỉ đọc (bổ sung chỗ trống cho CRM) |
+| Danh mục sản phẩm nội bộ (tên, trạng thái), liên kết SKU | ERP | sở hữu |
+| Hồ sơ khách CRM (tên, email, điện thoại, ghi chú), khách nội bộ | ERP | sở hữu |
+| Cấu hình cửa hàng, token, lịch đồng bộ, lịch sử job/webhook | ERP | sở hữu |
+
+### BLOCKED / còn thiếu
+- **BLOCKED — kết nối Shopify thật (luồng bắt buộc #8):** cần ứng dụng Shopify (client id/secret từ Dev Dashboard), một development store và URL **HTTPS public** cho redirect URI + webhook. Các luồng OAuth/đồng bộ/webhook đã được kiểm thử tự động với Shopify giả lập trong test; tên trường GraphQL đã đối chiếu tài liệu 2026-10 nhưng một số (vd `defaultEmailAddress.emailAddress`) cần xác nhận trên store thật.
+- Webhook tuân thủ (`customers/data_request`, `customers/redact`, `shop/redact`) phải khai báo trong cấu hình app (`shopify.app.toml`, `compliance_topics`), không qua API — cần làm khi tạo app.
+- Đơn hàng cũ hơn 60 ngày cần scope được phê duyệt `read_all_orders`.
+- Hoàn tiền/giao hàng: mới lưu tổng hoàn tiền và trạng thái; chi tiết refund/fulfillment → Phase 4 (Fulfillment).
+- Đồng bộ ngược (ERP → Shopify), tồn kho thực, giá vốn, tạo sản phẩm nội bộ → Phase 4. Bulk operations cho shop rất lớn chưa dùng.
+- Bản dịch tiếng Anh cho Phase 3 chưa có (fallback tiếng Việt).
+
+### Bước tiếp theo — Phase 4 (Inventory & Procurement)

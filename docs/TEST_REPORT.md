@@ -2,6 +2,32 @@
 
 _Chạy ngày 2026-11-29 trên Windows 11, Java 21.0.11, Node 26, Docker Desktop 29.9. Mọi kết quả là từ lần chạy thực tế._
 
+## Phase 3 — Shopify & Commerce
+
+| Bộ test | Lệnh | Kết quả |
+|---|---|---|
+| Backend toàn bộ (Phase 1–3) | `mvnw verify` (erp-backend) | **101/101 PASS** |
+| Frontend typecheck / lint | `npm run typecheck`, `npx eslint src` | PASS / 0 lỗi (6 cảnh báo cũ) |
+| Vitest | `npm test` | **24/24 PASS** |
+| Production build | `npm run build` | PASS (34 route) |
+| E2E trên image Docker production (V14–V15 áp lên database đang có dữ liệu Phase 1–2) | `npm run test:e2e` | **5/5 PASS** (Phase 1: 3, Phase 2: 1, Phase 3: 1) |
+| **Kết nối Shopify thật (luồng #8)** | — | **BLOCKED** — chưa có app Shopify (client id/secret), development store và URL HTTPS public |
+
+### Backend Phase 3 (mới: 11 test)
+| Lớp | Số test | Nội dung |
+|---|---|---|
+| `ShopifySignaturesTest` | 4 | Regex shop neo 2 đầu (chặn `evil.com/x.myshopify.com`), chuẩn hóa tên miền; HMAC callback **hex** trên tham số đã sắp xếp; HMAC webhook **base64** trên byte thô (JSON đã định dạng lại không khớp); thời gian chờ throttle theo bucket; backoff job; bộ lọc `updated_at` |
+| `ShopifyIT` | 7 | Chạy với `FakeShopify` (HTTP server trong tiến trình test). **OAuth:** sai HMAC, state của người khác, state dùng lại (replay), timestamp cũ, shop khác state → bị từ chối và **không đổi code**; nhân viên không bắt đầu được (403). **Kết nối + đồng bộ:** yêu cầu `expiring=1`, token lưu mã hóa `v1:` (không chứa `shpat_`/`shprt_`), API không trả token, webhook được đăng ký; 2 sản phẩm/3 biến thể/2 khách/2 đơn, dòng hàng liên kết biến thể nội bộ; đồng bộ toàn bộ lần 2 **không tạo trùng**; dashboard doanh thu 497.000. **Đa cửa hàng:** cửa hàng thứ 2 cùng SKU/email → không thêm sản phẩm/khách, thêm niêm yết/liên kết. **Webhook:** sai HMAC 401 không lưu; giao lặp cùng `X-Shopify-Webhook-Id` → 1 sự kiện, 1 job; xử lý bất đồng bộ cập nhật đơn sang REFUNDED, tỷ lệ hoàn 50%; `customers/redact` xóa PII khách + email đơn, payload bị xóa; `app/uninstalled` xóa token, cửa hàng DISCONNECTED, chặn đồng bộ; `shop/redact` sau gỡ vẫn tìm thấy shop, xóa kết nối và PII. **Token:** access hết hạn → refresh bằng refresh token hiện tại, lần sau dùng refresh token **đã xoay**; throttle 2 lần → chờ rồi thành công. **Job lỗi:** HTTP 500 → QUEUED với backoff, hết 5 lần → FAILED, xuất hiện ở dashboard, chạy lại thủ công → SUCCEEDED. **Cô lập:** Trưởng kinh doanh phạm vi cửa hàng A chỉ thấy cửa hàng/đơn của A (B → 403, không ngắt được kết nối); công ty khác 404/rỗng; shop đã kết nối không kết nối lại ở nơi khác (409); ngắt kết nối thu hồi ở Shopify |
+| `MigrationIT`, `ModularityTest` | (cập nhật) | V1–V15, 85 quyền; 18 module verify không vòng phụ thuộc |
+
+### Frontend Phase 3
+- **E2E `phase3.spec.ts`**: công ty mới → trang Cửa hàng hiển thị **BLOCKED** (máy chủ chưa cấu hình app Shopify) và nút kết nối bị khóa → bảng điều khiển đồng bộ → trạng thái rỗng Đơn hàng/Sản phẩm → tạo khách hàng nội bộ → email trùng bị từ chối với thông báo tiếng Việt.
+
+### Giới hạn
+- Tên trường GraphQL theo tài liệu 2026-10; một số (vd `defaultEmailAddress { emailAddress }`, `numberOfOrders` dạng chuỗi) cần xác nhận trên store thật khi có credentials.
+- Luồng OAuth trên trình duyệt thật (trang cấp quyền của Shopify) chưa chạy được → BLOCKED cùng luồng #8.
+- Chưa có test tải/đồng bộ shop rất lớn (bulk operations chưa dùng).
+
 ## Phase 2 — HRM & Projects
 
 | Bộ test | Lệnh | Kết quả |
@@ -97,7 +123,10 @@ _Chạy ngày 2026-11-29 trên Windows 11, Java 21.0.11, Node 26, Docker Desktop
 | 5 | Tạo và giao công việc | ✅ ProjectsTasksIT, E2E phase2 |
 | 6 | Tạo và duyệt đơn nghỉ | ✅ HrWorkflowIT, E2E phase2 |
 | 7 | Tạo và duyệt kỳ lương | ✅ HrWorkflowIT (duyệt bởi người khác, tách biệt nhiệm vụ); E2E phase2 tạo + gửi duyệt |
-| 8–12, 14 | Shopify, đồng bộ đơn, kho, mua hàng, thu chi, idempotency webhook | Phase 3–5 |
+| 8 | Kết nối Shopify với môi trường kiểm thử hợp lệ | **BLOCKED** (chưa có app + development store); adapter, OAuth, token, đồng bộ kiểm thử với FakeShopify trong ShopifyIT |
+| 9 | Đồng bộ đơn hàng | ✅ ShopifyIT (đồng bộ toàn bộ, gia tăng, webhook) |
+| 14 | Idempotency webhook/jobs | ✅ ShopifyIT (webhook id trùng, đồng bộ lại không tạo trùng, job pending duy nhất) |
+| 10–12 | Kho, mua hàng, thu chi | Phase 4–5 |
 
 ## Giới hạn / chưa kiểm chứng
 - **GitHub Actions CI** (`.github/workflows/ci.yml`) đã viết nhưng **chưa chạy** — repo chưa có remote GitHub.

@@ -8,7 +8,7 @@ Hệ thống quản trị doanh nghiệp đa công ty / đa chi nhánh / đa c�
 | Frontend | Next.js 16.4 (App Router, Cache Components), React 19, TypeScript strict, Tailwind CSS 4, shadcn/ui (Radix), TanStack Query 5 / Table 9, React Hook Form + Zod 4, Recharts, lucide |
 | Hạ tầng | PostgreSQL 18, Redis 8, MinIO (S3), Caddy (HTTPS), Prometheus, Docker Compose, GitHub Actions |
 
-**Trạng thái:** Phase 1 (Foundation) và Phase 2 (HRM & Projects) đã hoàn thành và được kiểm thử. Xem [docs/PROGRESS.md](docs/PROGRESS.md) và [docs/TEST_REPORT.md](docs/TEST_REPORT.md).
+**Trạng thái:** Phase 1 (Foundation), Phase 2 (HRM & Projects) và Phase 3 (Shopify & Commerce — kết nối shop thật: BLOCKED, chờ thông tin app) đã hoàn thành và được kiểm thử. Xem [docs/PROGRESS.md](docs/PROGRESS.md) và [docs/TEST_REPORT.md](docs/TEST_REPORT.md).
 
 Dự án gồm **2 repository** đặt cạnh nhau trong cùng thư mục cha:
 
@@ -16,7 +16,7 @@ Dự án gồm **2 repository** đặt cạnh nhau trong cùng thư mục cha:
 <thư mục cha>/
 ├─ erp-backend/    (repo này) Spring Boot API, hạ tầng triển khai, tài liệu
 │  ├─ src/         com.company.erp.shared + modules/{identity,company,access,audit,analytics,organization,
-│  │               employees,attendance,leave,payroll,kpi,projects,tasks}
+│  │               employees,attendance,leave,payroll,kpi,projects,tasks,stores,shopify,products,customers,sales}
 │  ├─ infrastructure/  docker/Caddyfile, monitoring/prometheus.yml, backup/*.ps1
 │  ├─ scripts/     setup-env.ps1, dev-api.ps1
 │  ├─ docs/        PROGRESS, ARCHITECTURE, DATABASE, API, TEST_REPORT
@@ -83,6 +83,20 @@ powershell -File infrastructure\backup\backup.ps1
 ```powershell
 powershell -File infrastructure\backup\restore.ps1 -File erp-YYYYMMDD-HHMMSS.dump
 ```
+
+### 5. Kết nối Shopify (Phase 3)
+Cần (chưa có thì màn hình Cửa hàng hiển thị **BLOCKED** và nút kết nối bị khóa):
+1. Một ứng dụng trong **Shopify Dev Dashboard** (client ID / client secret) và một **development store** để thử.
+2. Một URL **HTTPS public** trỏ tới hệ thống (Caddy với tên miền thật, hoặc tunnel khi phát triển).
+3. Trong cấu hình app: redirect URI `https://<public>/api/v1/shopify/oauth/callback`; webhook tuân thủ (`compliance_topics = ["customers/data_request", "customers/redact", "shop/redact"]`, `uri = "https://<public>/api/v1/shopify/webhooks"`); dùng **expiring offline token**.
+4. Thêm vào `.env` rồi khởi động lại API:
+```
+ERP_SHOPIFY_CLIENT_ID=...
+ERP_SHOPIFY_CLIENT_SECRET=...
+ERP_SHOPIFY_REDIRECT_URI=https://<public>/api/v1/shopify/oauth/callback
+ERP_SHOPIFY_WEBHOOK_BASE_URL=https://<public>
+```
+Sau đó: **Shopify Stores › Cửa hàng › Kết nối Shopify** → nhập `ten-shop.myshopify.com` → cấp quyền trên Shopify → hệ thống tự đồng bộ toàn bộ rồi gia tăng theo chu kỳ.
 
 ## Bảo mật (tóm tắt)
 Session phía server trong Redis + cookie `ERP_SESSION` (HttpOnly, SameSite=Lax, Secure ở prod), CSRF double-submit, MFA TOTP (RFC 6238) + mã khôi phục, BCrypt, khóa tài khoản sau 5 lần sai, rate limit Redis, RBAC + phân quyền theo tài nguyên (chi nhánh), cô lập tenant kiểm tra trên **mọi** request, chống leo thang đặc quyền, nhật ký kiểm toán append-only (trigger DB), bí mật mã hóa AES-256-GCM. Chi tiết: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

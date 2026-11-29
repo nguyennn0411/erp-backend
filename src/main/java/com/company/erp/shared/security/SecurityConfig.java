@@ -43,7 +43,8 @@ public class SecurityConfig {
     SecurityFilterChain securityFilterChain(HttpSecurity http, ErpProperties properties) throws Exception {
         boolean apiDocsPublic = properties.security() != null && properties.security().apiDocsPublic();
         http
-                .csrf(csrf -> csrf.spa())
+                // Shopify webhooks authenticate with an HMAC over the raw body instead of session + CSRF token
+                .csrf(csrf -> csrf.spa().ignoringRequestMatchers("/api/v1/shopify/webhooks"))
                 .cors(Customizer.withDefaults())
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .formLogin(AbstractHttpConfigurer::disable)
@@ -62,6 +63,9 @@ public class SecurityConfig {
                     auth.requestMatchers("/actuator/**").permitAll(); // only served on the internal management port
                     auth.requestMatchers(HttpMethod.POST, "/api/v1/auth/login", "/api/v1/auth/mfa/verify").permitAll();
                     auth.requestMatchers(HttpMethod.GET, "/api/v1/auth/csrf", "/api/v1/auth/session").permitAll();
+                    auth.requestMatchers(HttpMethod.POST, "/api/v1/shopify/webhooks").permitAll();
+                    // the callback itself requires the signed-in user that started the flow (checked against the OAuth state)
+                    auth.requestMatchers(HttpMethod.GET, "/api/v1/shopify/oauth/callback").permitAll();
                     if (apiDocsPublic) {
                         auth.requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll();
                     }

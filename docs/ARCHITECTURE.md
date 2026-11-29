@@ -32,7 +32,12 @@ Phát hiện module tùy biến (`shared/config/ModuleDetectionStrategy`, cấu 
 | `kpi` | Mục tiêu KPI, cập nhật tiến độ, chấm điểm | — | shared, employees, access |
 | `projects` | Dự án, thành viên dự án, mốc, quyền theo dự án | `ProjectDirectory` | shared, access, organization |
 | `tasks` | Công việc, công việc con, checklist, phụ thuộc, bình luận, lịch sử, Kanban | `TaskStatistics` | shared, projects, access |
-| `analytics` | Dashboard từ dữ liệu thật | — | shared, access, company, audit, employees, attendance, leave, payroll, projects, tasks |
+| `stores` | Cửa hàng (kênh bán), trạng thái kết nối, phạm vi quyền STORE | `StoreDirectory` | shared |
+| `products` | Danh mục sản phẩm nội bộ + niêm yết theo cửa hàng, ghép theo SKU | `ProductCatalog` | shared, stores |
+| `customers` | CRM khách hàng, liên kết khách theo cửa hàng, gộp theo email, xóa dữ liệu theo yêu cầu | `CustomerImport` | shared, stores |
+| `sales` | Đơn hàng đồng bộ (chỉ đọc), thống kê bán hàng | `SalesImport`, `SalesStatistics` | shared, stores, customers, products |
+| `shopify` | OAuth, token có hạn + rotation, GraphQL client (throttle/retry), webhook, job nền, đồng bộ | — | shared, stores, products, customers, sales, company |
+| `analytics` | Dashboard từ dữ liệu thật | — | shared, access, company, audit, employees, attendance, leave, payroll, projects, tasks, sales |
 
 **Không vòng phụ thuộc:** `company` cần kiểm tra quyền nhưng không phụ thuộc `access` — nó dùng interface `shared.security.AccessControl` mà `access` cài đặt. Ngược lại, `access` phản ứng với `CompanyCreatedEvent` (đồng bộ, cùng transaction) để tạo 12 vai trò hệ thống + thành viên Owner, nên một công ty không bao giờ tồn tại mà thiếu chủ sở hữu.
 
@@ -90,3 +95,12 @@ Docker Compose (profiles `app`, `proxy`, `monitoring`, `storage`), Caddy HTTPS +
 - **Dự án:** vai trò hiệu lực = max(vai trò thành viên dự án, quyền RBAC công ty/phạm vi dự án). VIEWER xem + bình luận; MEMBER tạo việc, làm việc được giao/tự tạo (TODO ↔ IN_PROGRESS ↔ IN_REVIEW); MANAGER hoàn thành, hủy, mở lại. Không hoàn thành khi còn phụ thuộc hoặc công việc con đang mở. Dự án đã đóng chỉ đọc.
 - **Kanban:** kéo thả HTML5 + menu "Chuyển sang" (bàn phím/thiết bị cảm ứng); API `POST /tasks/{id}/move` đổi trạng thái (theo luật chuyển) và sắp xếp lại cột phía server.
 - Đính kèm tệp cho công việc chờ phân hệ Tài liệu/S3 (Phase 6) — UI ghi rõ.
+
+## 10. Phase 3 — Shopify & Commerce
+
+- **Luồng kết nối:** UI gọi `POST /shopify/oauth/start` (cần `store:manage`) → chuyển trình duyệt sang `https://{shop}/admin/oauth/authorize` → Shopify chuyển về `GET /api/v1/shopify/oauth/callback` (qua proxy `/api` của web, cùng origin nên cookie phiên đi kèm) → kiểm tra state/HMAC/shop/timestamp → đổi code lấy token **có hạn** → lưu mã hóa → xếp job FULL_SYNC (+ REGISTER_WEBHOOKS nếu có URL public) **trong cùng transaction** → chuyển về trang cửa hàng.
+- **Token có hạn & rotation:** access ~1h, refresh ~90 ngày; `TokenService` refresh trước hạn 60s dưới `SELECT … FOR UPDATE` trên dòng kết nối, lưu cặp mới trước khi dùng; 401 từ Admin API → refresh 1 lần rồi thử lại.
+- **Job nền (DB queue):** `sync_jobs` (QUEUED/RUNNING/SUCCEEDED/FAILED/CANCELLED). Worker `@Scheduled` claim bằng `FOR UPDATE SKIP LOCKED`, mỗi job có `locked_until` (worker chết → tự xếp lại), lỗi retryable → backoff mũ (30s…30 phút, tối đa 5 lần), lỗi xác thực → không retry, cửa hàng ERROR. Bộ lập lịch xếp INCREMENTAL_SYNC theo `sync_interval_minutes`. Tắt bằng `ERP_JOBS_ENABLED=false` (vd khi chạy nhiều bản sao chỉ cần một bản chạy lập lịch — SKIP LOCKED vẫn đảm bảo không chạy trùng).
+- **Webhook:** endpoint công khai, bỏ CSRF, xác thực bằng HMAC trên byte thô; bản ghi `shopify_webhook_events` unique `webhook_id` = khóa idempotency; xử lý ở worker: đọc lại tài nguyên qua GraphQL (trạng thái hiện tại), nên giao trùng/lệch thứ tự không gây sai dữ liệu. Payload chứa PII chỉ giữ cho webhook tuân thủ và bị xóa sau khi xử lý.
+- **Ghép dữ liệu đa cửa hàng:** biến thể theo SKU (unique/công ty), khách theo email (unique/công ty); bản ghi ERP không bị ghi đè khi đồng bộ, chỉ bổ sung chỗ trống. Niêm yết/đơn hàng giữ id Shopify (GID) unique theo cửa hàng → đồng bộ lại là upsert.
+- **Kiểm thử:** `support/FakeShopify` là HTTP server trong tiến trình test (token endpoint + GraphQL) với lỗi có chủ đích (throttle, 500, token hết hạn); không dùng trong production. Kết nối thật: BLOCKED (xem PROGRESS).

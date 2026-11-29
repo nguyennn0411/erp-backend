@@ -33,7 +33,7 @@ class MigrationIT extends IntegrationTest {
     @Test
     void permissionCatalogIsSeeded() {
         Integer count = jdbc.queryForObject("select count(*) from permissions", Integer.class);
-        assertThat(count).isEqualTo(21 + 45);
+        assertThat(count).isEqualTo(21 + 45 + 19);
     }
 
     @Test
