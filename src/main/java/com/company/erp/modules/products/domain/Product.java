@@ -25,7 +25,7 @@ public class Product extends BaseEntity {
     @Column(nullable = false, length = 300)
     private String name;
 
-    @Column(length = 10000)
+    @Column(columnDefinition = "text")
     private String description;
 
     @Column(length = 255)

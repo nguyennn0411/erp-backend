@@ -67,4 +67,13 @@ class ShopifySignaturesTest {
         assertThat(ShopifySync.filter(java.time.Instant.parse("2026-11-29T10:00:00Z"), Duration.ofMinutes(10)))
                 .isEqualTo("updated_at:>'2026-11-29T09:50:00Z'");
     }
+
+    @Test
+    void jobFailureDetailDropsTheSqlStatementAndItsData() {
+        var sqlCause = new java.sql.SQLException("ERROR: value too long for type character varying(10000)  Call getNextException to see other errors in the batch.");
+        var e = new org.springframework.dao.DataIntegrityViolationException(
+                "could not execute batch [insert into products (...) values ('secret customer html')]", sqlCause);
+        assertThat(SyncJobService.failureDetail(e)).isEqualTo("ERROR: value too long for type character varying(10000)");
+        assertThat(SyncJobService.failureDetail(new IllegalStateException("x".repeat(1000)))).hasSize(300);
+    }
 }

@@ -9,6 +9,7 @@ import java.util.UUID;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.NestedExceptionUtils;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -159,7 +160,7 @@ public class SyncJobService {
         } catch (RuntimeException e) {
             boolean retryable = !(e instanceof ShopifyApiException se) || se.retryable();
             String code = e instanceof ShopifyApiException se ? se.code() : e.getClass().getSimpleName();
-            String message = code + ": " + (e.getMessage() == null ? "" : e.getMessage());
+            String message = code + ": " + failureDetail(e);
             Map<String, Object> finalStats = stats;
             boolean[] willRetry = {false};
             tx.executeWithoutResult(s -> {
@@ -181,6 +182,21 @@ public class SyncJobService {
     }
 
     /** 30s, 1m, 2m, 4m … capped at 30 minutes. */
+    /**
+     * Short, data-free failure text for the job history: Shopify errors keep their own message; anything else
+     * (e.g. a JDBC batch failure, whose message embeds the full INSERT with customer/product data) is reduced
+     * to the first line of its root cause.
+     */
+    static String failureDetail(RuntimeException e) {
+        if (e instanceof ShopifyApiException) return e.getMessage() == null ? "" : e.getMessage();
+        Throwable root = NestedExceptionUtils.getMostSpecificCause(e);
+        String text = root.getMessage() == null ? root.getClass().getSimpleName() : root.getMessage();
+        text = text.lines().findFirst().orElse("").strip();
+        int batchHint = text.indexOf("  Call getNextException");
+        if (batchHint > 0) text = text.substring(0, batchHint);
+        return text.length() > 300 ? text.substring(0, 300) : text;
+    }
+
     static Duration backoff(int attempts) {
         long seconds = 30L << Math.max(0, Math.min(attempts - 1, 6));
         return Duration.ofSeconds(Math.min(seconds, 1800));

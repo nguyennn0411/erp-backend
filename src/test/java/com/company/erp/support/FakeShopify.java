@@ -85,7 +85,8 @@ public final class FakeShopify {
         p.put("status", "ACTIVE");
         p.put("vendor", "ACME");
         p.put("productType", "Apparel");
-        p.put("descriptionHtml", "<p>" + title + "</p>");
+        // real shops carry long HTML descriptions (> 10 000 chars broke the first live sync)
+        p.put("descriptionHtml", "<p>" + title + "</p>" + "<p>detail</p>".repeat(1200));
         p.put("updatedAt", updatedAt);
         p.put("variants", Map.of("nodes", List.of(variants)));
         return p;

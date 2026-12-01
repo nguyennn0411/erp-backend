@@ -11,7 +11,7 @@ _Chạy ngày 2026-11-29 trên Windows 11, Java 21.0.11, Node 26, Docker Desktop
 | Vitest | `npm test` | **24/24 PASS** |
 | Production build | `npm run build` | PASS (34 route) |
 | E2E trên image Docker production (V14–V15 áp lên database đang có dữ liệu Phase 1–2) | `npm run test:e2e` | **5/5 PASS** (Phase 1: 3, Phase 2: 1, Phase 3: 1) |
-| **Kết nối Shopify thật (luồng #8)** | — | **BLOCKED** — chưa có app Shopify (client id/secret), development store và URL HTTPS public |
+| **Kết nối Shopify thật (luồng #8)** | thủ công 2026-12-01 | **PASS** — OAuth trên shop thật, 8 webhook đăng ký, full sync 50 sản phẩm / 1 284 biến thể / 3 khách hàng / 1 đơn hàng |
 
 ### Backend Phase 3 (mới: 11 test)
 | Lớp | Số test | Nội dung |
@@ -25,7 +25,7 @@ _Chạy ngày 2026-11-29 trên Windows 11, Java 21.0.11, Node 26, Docker Desktop
 
 ### Giới hạn
 - Tên trường GraphQL theo tài liệu 2026-10; một số (vd `defaultEmailAddress { emailAddress }`, `numberOfOrders` dạng chuỗi) cần xác nhận trên store thật khi có credentials.
-- Luồng OAuth trên trình duyệt thật (trang cấp quyền của Shopify) chưa chạy được → BLOCKED cùng luồng #8.
+- Luồng OAuth trên trình duyệt thật đã chạy 2026-12-01 với shop thật. Lần đồng bộ đầu lỗi `value too long for type character varying(10000)` (mô tả sản phẩm dài) → sửa bằng V16; FakeShopify nay trả mô tả > 10 000 ký tự; job tự retry và thành công. Webhook do Shopify thật gửi chưa được kiểm thử.
 - Chưa có test tải/đồng bộ shop rất lớn (bulk operations chưa dùng).
 
 ## Phase 2 — HRM & Projects
@@ -123,7 +123,7 @@ _Chạy ngày 2026-11-29 trên Windows 11, Java 21.0.11, Node 26, Docker Desktop
 | 5 | Tạo và giao công việc | ✅ ProjectsTasksIT, E2E phase2 |
 | 6 | Tạo và duyệt đơn nghỉ | ✅ HrWorkflowIT, E2E phase2 |
 | 7 | Tạo và duyệt kỳ lương | ✅ HrWorkflowIT (duyệt bởi người khác, tách biệt nhiệm vụ); E2E phase2 tạo + gửi duyệt |
-| 8 | Kết nối Shopify với môi trường kiểm thử hợp lệ | **BLOCKED** (chưa có app + development store); adapter, OAuth, token, đồng bộ kiểm thử với FakeShopify trong ShopifyIT |
+| 8 | Kết nối Shopify với môi trường kiểm thử hợp lệ | **PASS** (shop thật, 2026-12-01, thủ công) + FakeShopify trong ShopifyIT |
 | 9 | Đồng bộ đơn hàng | ✅ ShopifyIT (đồng bộ toàn bộ, gia tăng, webhook) |
 | 14 | Idempotency webhook/jobs | ✅ ShopifyIT (webhook id trùng, đồng bộ lại không tạo trùng, job pending duy nhất) |
 | 10–12 | Kho, mua hàng, thu chi | Phase 4–5 |

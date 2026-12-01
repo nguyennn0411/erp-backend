@@ -26,6 +26,7 @@ _Cập nhật: Phase 3. Schema do Flyway sở hữu (`src/main/resources/db/migr
 | V13 | `V13__hr_projects_permissions.sql` | 45 quyền Phase 2 + gán cho vai trò hệ thống của công ty hiện có |
 | V14 | `V14__commerce.sql` | `stores`, `shopify_connections`, `shopify_oauth_states`, `shopify_webhook_events`, `sync_jobs`, `products`, `product_variants`, `store_product_listings`, `store_variant_listings`, `customers`, `customer_store_links`, `orders`, `order_items` |
 | V15 | `V15__commerce_permissions.sql` | 19 quyền Phase 3 (store, product, customer, order) + gán vai trò hệ thống |
+| V16 | `V16__product_description_text.sql` | `products.description` → `text` (mô tả HTML Shopify vượt 10 000 ký tự) |
 
 ## Bảng
 
@@ -104,7 +105,7 @@ Từ V5, mọi bảng theo công ty có `UNIQUE (company_id, id)` và bảng con
 - Khi tạo công ty: 12 vai trò hệ thống + membership Owner (cùng transaction).
 
 ## Kiểm thử migration
-`MigrationIT` (Testcontainers PostgreSQL 18 sạch): tất cả migration V1–V15 SUCCESS, không pending, catalog 85 quyền, audit append-only, trigger cô lập tenant, CHECK email lowercase. Hibernate `validate` khớp schema khi context khởi động.
+`MigrationIT` (Testcontainers PostgreSQL 18 sạch): tất cả migration V1–V16 SUCCESS, không pending, catalog 85 quyền, audit append-only, trigger cô lập tenant, CHECK email lowercase. Hibernate `validate` khớp schema khi context khởi động.
 
 ## Sao lưu
 `infrastructure/backup/backup.ps1` (`pg_dump -Fc`) và `restore.ps1`. Luôn sao lưu `ERP_ENCRYPTION_KEY` cùng bản dump.

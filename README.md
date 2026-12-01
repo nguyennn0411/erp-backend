@@ -8,7 +8,7 @@ Hệ thống quản trị doanh nghiệp đa công ty / đa chi nhánh / đa c�
 | Frontend | Next.js 16.4 (App Router, Cache Components), React 19, TypeScript strict, Tailwind CSS 4, shadcn/ui (Radix), TanStack Query 5 / Table 9, React Hook Form + Zod 4, Recharts, lucide |
 | Hạ tầng | PostgreSQL 18, Redis 8, MinIO (S3), Caddy (HTTPS), Prometheus, Docker Compose, GitHub Actions |
 
-**Trạng thái:** Phase 1 (Foundation), Phase 2 (HRM & Projects) và Phase 3 (Shopify & Commerce — kết nối shop thật: BLOCKED, chờ thông tin app) đã hoàn thành và được kiểm thử. Xem [docs/PROGRESS.md](docs/PROGRESS.md) và [docs/TEST_REPORT.md](docs/TEST_REPORT.md).
+**Trạng thái:** Phase 1 (Foundation), Phase 2 (HRM & Projects) và Phase 3 (Shopify & Commerce — đã kết nối và đồng bộ shop thật 2026-12-01) đã hoàn thành và được kiểm thử. Xem [docs/PROGRESS.md](docs/PROGRESS.md) và [docs/TEST_REPORT.md](docs/TEST_REPORT.md).
 
 Dự án gồm **2 repository** đặt cạnh nhau trong cùng thư mục cha:
 

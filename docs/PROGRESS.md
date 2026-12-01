@@ -62,7 +62,7 @@ Xem [API.md](API.md) mục Phase 2.
 - Bản dịch tiếng Anh cho Phase 2 chưa có (fallback tiếng Việt).
 - CI GitHub Actions: repo đã có remote GitHub nhưng kết quả chạy chưa được kiểm tra.
 
-## Phase 3 — Shopify & Commerce ✅ (2026-11-29, kết nối Shopify thật: BLOCKED)
+## Phase 3 — Shopify & Commerce ✅ (2026-11-29; kết nối Shopify thật xác minh 2026-12-01)
 
 ### Chức năng đã hoàn thành
 - **Cửa hàng (stores):** nhiều cửa hàng/công ty, mã/tên, trạng thái kết nối, cấu hình tự đồng bộ + chu kỳ; phân quyền **theo cửa hàng** (phạm vi STORE, vd Trưởng kinh doanh của 1 shop chỉ thấy shop đó và đơn của nó).
@@ -89,8 +89,9 @@ Xem [API.md](API.md) mục Phase 2.
 | Hồ sơ khách CRM (tên, email, điện thoại, ghi chú), khách nội bộ | ERP | sở hữu |
 | Cấu hình cửa hàng, token, lịch đồng bộ, lịch sử job/webhook | ERP | sở hữu |
 
-### BLOCKED / còn thiếu
-- **BLOCKED — kết nối Shopify thật (luồng bắt buộc #8):** cần ứng dụng Shopify (client id/secret từ Dev Dashboard), một development store và URL **HTTPS public** cho redirect URI + webhook. Các luồng OAuth/đồng bộ/webhook đã được kiểm thử tự động với Shopify giả lập trong test; tên trường GraphQL đã đối chiếu tài liệu 2026-10 nhưng một số (vd `defaultEmailAddress.emailAddress`) cần xác nhận trên store thật.
+### Kết nối thật / còn thiếu
+- **Đã xác minh 2026-12-01 — kết nối Shopify thật (luồng #8):** app "Company ERP" (Dev Dashboard, không nhúng, scope `read_products,read_orders,read_customers`) cài lên shop thật qua OAuth trên trình duyệt; URL public tạm bằng Cloudflare quick tunnel. 8 webhook đăng ký thành công; đồng bộ toàn bộ: 50 sản phẩm / 1 284 biến thể, 3 khách hàng, 1 đơn hàng (các truy vấn GraphQL 2026-10 chạy đúng trên store thật). Lỗi phát hiện và đã sửa: mô tả HTML sản phẩm > 10 000 ký tự (V16 đổi `products.description` sang `text`); thông báo lỗi job không còn chứa câu SQL kèm dữ liệu.
+- Còn lại: URL quick tunnel đổi mỗi lần khởi động — production cần tên miền cố định (Caddy) và cập nhật URL trong app Shopify; chưa kiểm thử webhook do Shopify thật gửi tới.
 - Webhook tuân thủ (`customers/data_request`, `customers/redact`, `shop/redact`) phải khai báo trong cấu hình app (`shopify.app.toml`, `compliance_topics`), không qua API — cần làm khi tạo app.
 - Đơn hàng cũ hơn 60 ngày cần scope được phê duyệt `read_all_orders`.
 - Hoàn tiền/giao hàng: mới lưu tổng hoàn tiền và trạng thái; chi tiết refund/fulfillment → Phase 4 (Fulfillment).

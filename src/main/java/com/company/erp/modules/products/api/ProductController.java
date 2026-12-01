@@ -33,7 +33,7 @@ class ProductController {
 
     private static final Map<String, String> SORTS = Map.of("name", "name", "updatedAt", "updatedAt", "status", "status");
 
-    record ProductRequest(@NotBlank @Size(max = 300) String name, @Size(max = 10000) String description,
+    record ProductRequest(@NotBlank @Size(max = 300) String name, @Size(max = 512000) String description,
             @Size(max = 255) String vendor, @Size(max = 255) String productType, Product.Status status, @NotNull Long version) {
     }
 
