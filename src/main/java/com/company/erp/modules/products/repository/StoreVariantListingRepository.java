@@ -16,4 +16,6 @@ public interface StoreVariantListingRepository extends JpaRepository<StoreVarian
     List<StoreVariantListing> findByListingId(UUID listingId);
 
     List<StoreVariantListing> findByListingIdIn(Collection<UUID> listingIds);
+
+    List<StoreVariantListing> findByCompanyIdAndVariantIdInAndDeletedAtIsNull(UUID companyId, Collection<UUID> variantIds);
 }

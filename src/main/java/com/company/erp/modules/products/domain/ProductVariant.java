@@ -28,6 +28,9 @@ public class ProductVariant extends BaseEntity {
     @Column(length = 255)
     private String barcode;
 
+    @Column(nullable = false, length = 20)
+    private String unit = "pcs";
+
     protected ProductVariant() {
     }
 
@@ -39,6 +42,14 @@ public class ProductVariant extends BaseEntity {
         this.barcode = barcode == null || barcode.isBlank() ? null : barcode.trim();
     }
 
+    /** Internal edit (SKU management). SKU uniqueness is checked by the service and enforced by the database. */
+    public void update(String sku, String title, String barcode, String unit) {
+        this.sku = sku == null || sku.isBlank() ? null : sku.trim();
+        this.title = title == null || title.isBlank() ? "Default" : title.trim();
+        this.barcode = barcode == null || barcode.isBlank() ? null : barcode.trim();
+        if (unit != null && !unit.isBlank()) this.unit = unit.trim();
+    }
+
     public void fillMissing(String barcode) {
         if (this.barcode == null && barcode != null && !barcode.isBlank()) this.barcode = barcode.trim();
     }
@@ -48,4 +59,5 @@ public class ProductVariant extends BaseEntity {
     public String getSku() { return sku; }
     public String getTitle() { return title; }
     public String getBarcode() { return barcode; }
+    public String getUnit() { return unit; }
 }

@@ -213,3 +213,74 @@ Phạm vi "@phòng ban" = quyền gán toàn công ty **hoặc** gán theo phòn
 
 ## Dashboard (bổ sung)
 `sales30d`: theo cửa hàng — số đơn, doanh thu, hoàn tiền, AOV, tỷ lệ hoàn (không tính đơn hủy); chỉ với `order:read` toàn công ty.
+
+
+# Phase 4 — Inventory & Procurement
+
+Mã lỗi chung: `INVALID_STATUS` 422 (sai thứ tự trạng thái), `CONCURRENT_MODIFICATION` 409 (sai `version`), `INVALID_VARIANT` 400, `DUPLICATE_LINE` 400. Các yêu cầu ghi sổ / nhận hàng / giao hàng nhận `requestId` (≤ 50–100 ký tự): gửi lại cùng giá trị trả về kết quả lần đầu, không ghi sổ lần hai.
+
+## Catalog — `/api/v1`
+| Method | Path | Quyền / ghi chú |
+|---|---|---|
+| GET | `/products?q&status&storeId&categoryId&brandId&page&size&sort` | `product:read` |
+| POST | `/products` `{name, description, vendor, productType, status, categoryId, brandId, variants:[{sku, title, barcode, unit}]}` | `product:create` — `SKU_TAKEN` 409 (không phân biệt hoa thường), `INVALID_CATEGORY` / `INVALID_BRAND` 400 |
+| PUT | `/products/{id}` `{…, categoryId, brandId, version}` | `product:update` |
+| POST | `/products/{id}/variants`; PUT `/products/{id}/variants/{variantId}` `{sku, title, barcode, unit, version}` | `product:update` — SKU duy nhất |
+| GET | `/product-variants/lookup?q` | `product:read` hoặc `inventory:read` (mọi phạm vi) hoặc `purchase_request:create` — tối đa 20, tìm SKU / tên / mã vạch |
+| GET / POST / PUT / DELETE | `/product-categories[/{id}]` `{name, parentId, version}` | `product:read/create/update/delete` — `CATEGORY_NAME_TAKEN` 409, `CATEGORY_CYCLE` 422, `CATEGORY_IN_USE` 422 |
+| GET / POST / PUT / DELETE | `/product-brands[/{id}]` | tương tự — `BRAND_NAME_TAKEN`, `BRAND_IN_USE` |
+
+## Warehouses & inventory — `/api/v1`
+| Method | Path | Quyền / ghi chú |
+|---|---|---|
+| GET | `/warehouses` | `warehouse:read` (lọc theo kho được giao) — kèm `canOperate`, `canManage` |
+| POST / PUT / DELETE | `/warehouses[/{id}]` `{code, name, branchId, address, status, allowNegative, version}` | `warehouse:create` / `warehouse:update`@kho / `warehouse:delete` — `WAREHOUSE_CODE_TAKEN` 409, `WAREHOUSE_IN_USE` 422 |
+| GET | `/inventory/balances?warehouseId&q&variantId&lowOnly&page&size&sort` | `inventory:read`@kho — tồn thực, đang giữ, khả dụng, giá vốn BQ, giá trị, mức tối thiểu, `low`, `shopifyQuantity` |
+| GET | `/inventory/balances/export?warehouseId&lowOnly` | `inventory:export` (CSV) |
+| PUT | `/inventory/reorder-points` `{warehouseId, variantId, reorderPoint|null}` | `warehouse:update`@kho |
+| GET | `/inventory/valuation` | `inventory:read` — giá trị theo kho (tiền tệ gốc), số mặt hàng tồn thấp |
+| GET | `/inventory/movements?warehouseId&variantId&type&from&to&page&size` | `inventory:read`@kho — mặc định 90 ngày gần nhất |
+| GET | `/inventory/documents?warehouseId&type&status&page&size&sort`, `/inventory/documents/{id}` | `inventory:read`@kho — chi tiết kèm dòng + bút toán |
+| POST | `/inventory/documents` `{type: RECEIPT|ISSUE|TRANSFER|ADJUSTMENT, warehouseId, targetWarehouseId, reason, requestId, lines:[{variantId, quantity, unitCost}]}` | `inventory:create`@kho (ADJUSTMENT: `inventory:approve`@kho; TRANSFER: cả 2 kho) — `INSUFFICIENT_STOCK` 422, `REASON_REQUIRED` 400, `INVALID_TARGET` 400, `WAREHOUSE_INACTIVE` 422 |
+| POST | `/inventory/counts` `{warehouseId, reason, variantIds}` | `inventory:create`@kho — mở phiếu kiểm kê (chụp tồn sổ sách) |
+| PUT | `/inventory/counts/{id}/lines` `{lines:[{variantId, counted, note}]}` | `inventory:create`@kho |
+| POST | `/inventory/counts/{id}/post` · `/inventory/counts/{id}/cancel` | `inventory:approve`@kho · `inventory:create`@kho — `COUNT_CLOSED` 422 |
+
+## Order fulfillment — `/api/v1/orders/{id}/fulfillment`
+| Method | Path | Quyền / ghi chú |
+|---|---|---|
+| GET | `` | `inventory:read` (mọi phạm vi) hoặc `order:read` — từng dòng: đặt / đã giao / đang giữ / còn lại; các lần giao |
+| POST | `/reserve` `{warehouseId}` | `inventory:create`@kho — giữ phần chưa giao của mọi dòng đã liên kết; `NOTHING_TO_RESERVE`, `ORDER_CANCELLED`, `INSUFFICIENT_STOCK` 422 |
+| POST | `/release` | `inventory:create`@kho của hàng giữ |
+| POST | `/ship` `{warehouseId, requestId, trackingCompany, trackingNumber, lines:[{orderItemId, quantity}]?}` | `inventory:create`@kho — không có `lines` = giao toàn bộ phần còn lại; `OVER_FULFILLMENT`, `UNMAPPED_LINE`, `NOTHING_TO_SHIP` 422 |
+
+## Suppliers — `/api/v1/suppliers`
+| Method | Path | Quyền / ghi chú |
+|---|---|---|
+| GET | `?q&status&page&size&sort` | `supplier:read` — kèm điểm đánh giá trung bình |
+| POST / GET / PUT / DELETE | `[/{id}]` `{code, name, taxCode, email, phone, address, contactName, paymentTermsDays, currency, status, notes, version}` | `supplier:create/read/update/delete` — `SUPPLIER_CODE_TAKEN` 409, `SUPPLIER_IN_USE` 422 |
+| PUT | `/{id}/products` `{variantId, supplierSku, unitPrice, currency, leadTimeDays, minOrderQty}` · DELETE `/{id}/products/{variantId}` | `supplier:update` — upsert bảng giá |
+| POST | `/{id}/reviews` `{purchaseOrderId, qualityRating, deliveryRating, comment}` | `supplier:create` — `ORDER_NOT_RECEIVED` 422, `ALREADY_REVIEWED` 409 |
+| GET | `/api/v1/supplier-offers?variantId` | `supplier:read` hoặc `purchase_order:create` — giá của mọi NCC cho một biến thể |
+
+## Purchase requests — `/api/v1/purchase-requests`
+| Method | Path | Quyền / ghi chú |
+|---|---|---|
+| GET | `?status&q&mine&page&size&sort` | `purchase_request:read` (tất cả) hoặc `purchase_request:create` (chỉ của mình) |
+| POST / PUT | `[/{id}]` `{departmentId, warehouseId, neededBy, reason, lines:[{variantId, quantity, estimatedUnitPrice, supplierId, note}], version}` | `purchase_request:create` (sửa: người đề nghị khi DRAFT, hoặc `purchase_request:manage`) |
+| GET | `/{id}` | người đề nghị hoặc `purchase_request:read` — kèm `canEdit/canDecide/canOrder` |
+| POST | `/{id}/submit` · `/{id}/cancel` | người đề nghị / `purchase_request:manage` |
+| POST | `/{id}/approve` `{note}` · `/{id}/reject` `{note}` | `purchase_request:approve` — `SELF_APPROVAL_FORBIDDEN` 403, `NOTE_REQUIRED` 400 khi từ chối |
+| POST | `/{id}/order` `{supplierId}` | `purchase_order:create` — tạo đơn mua DRAFT từ đề nghị đã duyệt (giá từ bảng giá NCC cùng tiền tệ, nếu không thì giá dự kiến) |
+
+## Purchase orders — `/api/v1/purchase-orders`
+| Method | Path | Quyền / ghi chú |
+|---|---|---|
+| GET | `?supplierId&warehouseId&status&paymentStatus&q&page&size&sort` · `/export` | `purchase_order:read` · `purchase_order:export` (CSV) |
+| POST / PUT | `[/{id}]` `{supplierId, warehouseId, currency, expectedDate, notes, lines:[{variantId, quantity, unitPrice}], version}` | `purchase_order:create` / `purchase_order:update` (chỉ DRAFT; đơn từ đề nghị giữ kho nhận — `WAREHOUSE_FIXED`) |
+| GET | `/{id}` | `purchase_order:read` — dòng, lần nhận, thanh toán, `canReceive/canPay`, tiền tệ gốc |
+| POST | `/{id}/place` | `purchase_order:update` — `PRICE_REQUIRED`, `SUPPLIER_INACTIVE` 422 |
+| POST | `/{id}/cancel` `{reason}` | `purchase_order:update` — chỉ DRAFT/ORDERED chưa nhận, chưa trả; đề nghị gốc về APPROVED |
+| POST | `/{id}/receipts` `{requestId, exchangeRate, lines:[{lineId, quantity}]?}` | `purchase_order:update` **và** `inventory:create`@kho nhận — `OVER_RECEIPT`, `EXCHANGE_RATE_REQUIRED`, `INVALID_EXCHANGE_RATE`, `NOTHING_TO_RECEIVE` |
+| POST | `/{id}/payments` `{amount, paidOn, method: BANK_TRANSFER|CASH|CARD|OTHER, reference, note}` | `purchase_order:approve` — `OVERPAYMENT` 422; trả đủ + nhận đủ → COMPLETED |
+| GET | `/api/v1/procurement/dashboard` | `purchase_order:read` hoặc `purchase_request:read` — đề nghị chờ duyệt, đơn theo trạng thái, công nợ theo tiền tệ, top NCC 12 tháng, đơn gần đây |

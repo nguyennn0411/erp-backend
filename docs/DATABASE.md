@@ -27,6 +27,8 @@ _Cập nhật: Phase 3. Schema do Flyway sở hữu (`src/main/resources/db/migr
 | V14 | `V14__commerce.sql` | `stores`, `shopify_connections`, `shopify_oauth_states`, `shopify_webhook_events`, `sync_jobs`, `products`, `product_variants`, `store_product_listings`, `store_variant_listings`, `customers`, `customer_store_links`, `orders`, `order_items` |
 | V15 | `V15__commerce_permissions.sql` | 19 quyền Phase 3 (store, product, customer, order) + gán vai trò hệ thống |
 | V16 | `V16__product_description_text.sql` | `products.description` → `text` (mô tả HTML Shopify vượt 10 000 ký tự) |
+| V17 | `V17__inventory_procurement.sql` | `document_sequences`, `product_categories`, `product_brands` (+ `products.category_id/brand_id`, `product_variants.unit`), `warehouses`, `inventory_balances`, `stock_documents`, `stock_document_lines`, `stock_movements` (+ trigger chặn UPDATE), `stock_reservations`, `fulfillments`, `fulfillment_lines`, `suppliers`, `supplier_products`, `purchase_requests`, `purchase_request_lines`, `purchase_orders`, `purchase_order_lines`, `purchase_receipts`, `purchase_payments`, `supplier_reviews` |
+| V18 | `V18__inventory_procurement_permissions.sql` | 25 quyền Phase 4 + gán vai trò hệ thống, vai trò mới PURCHASER cho công ty hiện có |
 
 ## Bảng
 
@@ -99,13 +101,25 @@ Từ V5, mọi bảng theo công ty có `UNIQUE (company_id, id)` và bảng con
 - **customers** — CRM: `email` chữ thường unique/công ty (khóa gộp), nguồn INTERNAL/SHOPIFY, trạng thái ACTIVE/INACTIVE/REDACTED. **customer_store_links** — GID khách theo cửa hàng (unique), số đơn, chi tiêu, `redacted_at`.
 - **orders** / **order_items** — `external_id` unique/cửa hàng, khách (SET NULL), email, trạng thái thanh toán/giao hàng, tổng tiền, hoàn tiền, thời điểm; dòng hàng liên kết biến thể nội bộ (SET NULL).
 
+### inventory & procurement (V17) — ERP là nguồn gốc
+- **document_sequences** — PK (công ty, loại, năm), `next_value` tăng nguyên tử (`INSERT … ON CONFLICT DO UPDATE … RETURNING`).
+- **product_categories** (cây, `parent_id` composite FK, CHECK không tự trỏ, tên unique/công ty không phân biệt hoa thường), **product_brands** (tên unique/công ty); `products.category_id/brand_id` SET NULL; `product_variants.unit`.
+- **warehouses** — `code` unique/công ty, chi nhánh (SET NULL), trạng thái, `allow_negative`.
+- **inventory_balances** — unique (kho, biến thể); `on_hand`, `reserved` (≥ 0), `avg_cost numeric(19,4)` (≥ 0), `reorder_point`. Chỉ ghi dưới khóa dòng.
+- **stock_documents** — số unique/công ty, `request_id` unique/công ty (idempotency), loại RECEIPT/ISSUE/TRANSFER/ADJUSTMENT/COUNT, trạng thái DRAFT/POSTED/CANCELLED, CHECK: chỉ TRANSFER có kho đích và kho đích ≠ kho nguồn; tham chiếu PURCHASE_ORDER/FULFILLMENT. **stock_document_lines** — unique (chứng từ, biến thể), `expected_quantity` cho kiểm kê.
+- **stock_movements** — bút toán có dấu (≠ 0), `unit_cost`, `on_hand_after`, `avg_cost_after`, `idempotency_key` **unique/công ty**; trigger `stock_movements_immutable` chặn UPDATE (append-only).
+- **stock_reservations** — dòng đơn hàng (CASCADE theo đơn), số lượng > 0, ACTIVE/RELEASED/CONSUMED, **unique một phần**: tối đa 1 giữ hàng ACTIVE / dòng đơn. **fulfillments** (số unique, chứng từ kho, mã vận đơn) / **fulfillment_lines**.
+- **suppliers** — `code` unique/công ty, MST, liên hệ, `payment_terms_days` (0–365), tiền tệ, trạng thái. **supplier_products** — unique (NCC, biến thể), đơn giá `numeric(19,4)` + tiền tệ, thời gian giao, SL tối thiểu. **supplier_reviews** — điểm 1–5, **unique một phần** 1 đánh giá / đơn mua.
+- **purchase_requests** — số unique, người đề nghị, phòng ban (SET NULL), kho nhận, trạng thái DRAFT→SUBMITTED→APPROVED/REJECTED→ORDERED, CANCELLED; người duyệt, thời điểm, ý kiến; liên kết đơn mua. **purchase_request_lines**.
+- **purchase_orders** — số unique, NCC, kho, tiền tệ, trạng thái + trạng thái thanh toán, `total`/`paid_amount numeric(19,2)` với CHECK `0 ≤ paid ≤ total`; **unique một phần**: 1 đơn mua chưa hủy / đề nghị. **purchase_order_lines** — unique (đơn, biến thể), CHECK `received ≤ quantity`, `line_total` làm tròn 2 chữ số. **purchase_receipts** — chứng từ kho, tỷ giá `numeric(19,8)`, `request_id` unique/công ty. **purchase_payments** — số tiền > 0, ngày, hình thức.
+
 ## Dữ liệu bootstrap
-- 21 quyền Phase 1 (V3) + 45 quyền Phase 2 (V13) + 19 quyền Phase 3 (V15) = 85.
+- 21 quyền Phase 1 (V3) + 45 quyền Phase 2 (V13) + 19 quyền Phase 3 (V15) + 25 quyền Phase 4 (V18) = 110.
 - Super Admin đầu tiên tạo lúc khởi động từ `ERP_BOOTSTRAP_ADMIN_EMAIL/PASSWORD` nếu chưa có Super Admin (không có mật khẩu trong migration), buộc đổi mật khẩu.
-- Khi tạo công ty: 12 vai trò hệ thống + membership Owner (cùng transaction).
+- Khi tạo công ty: 13 vai trò hệ thống (thêm PURCHASER từ Phase 4) + membership Owner (cùng transaction).
 
 ## Kiểm thử migration
-`MigrationIT` (Testcontainers PostgreSQL 18 sạch): tất cả migration V1–V16 SUCCESS, không pending, catalog 85 quyền, audit append-only, trigger cô lập tenant, CHECK email lowercase. Hibernate `validate` khớp schema khi context khởi động.
+`MigrationIT` (Testcontainers PostgreSQL 18 sạch): tất cả migration V1–V18 SUCCESS, không pending, catalog 110 quyền, audit append-only, trigger cô lập tenant, CHECK email lowercase. Hibernate `validate` khớp schema khi context khởi động.
 
 ## Sao lưu
 `infrastructure/backup/backup.ps1` (`pg_dump -Fc`) và `restore.ps1`. Luôn sao lưu `ERP_ENCRYPTION_KEY` cùng bản dump.

@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -14,11 +15,14 @@ import java.util.stream.Collectors;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.company.erp.modules.customers.CustomerImport;
 import com.company.erp.modules.products.ProductCatalog;
+import com.company.erp.modules.sales.OrderCancelledEvent;
+import com.company.erp.modules.sales.OrderLookup;
 import com.company.erp.modules.sales.SalesImport;
 import com.company.erp.modules.sales.SalesStatistics;
 import com.company.erp.modules.sales.domain.OrderItem;
@@ -36,7 +40,7 @@ import com.company.erp.shared.security.ScopeType;
 
 /** Orders synced from stores. Read access: order:read company-wide or STORE-scoped. */
 @Service
-public class OrderService implements SalesImport, SalesStatistics {
+public class OrderService implements SalesImport, SalesStatistics, OrderLookup {
 
     private static final UUID NONE = new UUID(0, 0);
     private static final Instant MIN = Instant.parse("1970-01-01T00:00:00Z");
@@ -65,9 +69,11 @@ public class OrderService implements SalesImport, SalesStatistics {
     private final ProductCatalog catalog;
     private final AccessControl access;
     private final AuditPublisher audit;
+    private final ApplicationEventPublisher events;
 
     public OrderService(OrderRepository orders, OrderItemRepository items, StoreDirectory stores, CustomerImport customers,
-            ProductCatalog catalog, AccessControl access, AuditPublisher audit) {
+            ProductCatalog catalog, AccessControl access, AuditPublisher audit, ApplicationEventPublisher events) {
+        this.events = events;
         this.orders = orders;
         this.items = items;
         this.stores = stores;
@@ -131,6 +137,7 @@ public class OrderService implements SalesImport, SalesStatistics {
             return false; // stale (out-of-order) payload
         }
         if (created) o = new SalesOrder(companyId, storeId, d.externalId());
+        boolean becameCancelled = o.getCancelledAt() == null && d.cancelledAt() != null;
         int count = d.items().stream().mapToInt(SalesImport.ItemData::currentQuantity).sum();
         o.apply(d.name(), customerId, d.email(), d.financialStatus(), d.fulfillmentStatus(), d.currency(), d.totalPrice(),
                 d.totalRefunded(), count, d.placedAt(), d.cancelledAt(), d.closedAt(), d.updatedAt());
@@ -146,6 +153,7 @@ public class OrderService implements SalesImport, SalesStatistics {
             items.save(item);
         }
         existing.values().stream().filter(i -> !seen.contains(i.getExternalId())).forEach(items::delete);
+        if (becameCancelled && !created) events.publishEvent(new OrderCancelledEvent(companyId, o.getId()));
         return created;
     }
 
@@ -165,6 +173,18 @@ public class OrderService implements SalesImport, SalesStatistics {
     @Transactional(readOnly = true)
     public long orderCount(UUID storeId) {
         return orders.countByStoreId(storeId);
+    }
+
+    // ---------------------------------------------------------------- OrderLookup
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<OrderSnapshot> find(UUID companyId, UUID orderId) {
+        return orders.findById(orderId).filter(o -> o.getCompanyId().equals(companyId)).map(o -> new OrderSnapshot(o.getId(),
+                o.getStoreId(), o.getName(), o.getFulfillmentStatus(), o.getCancelledAt(), items.findByOrderId(o.getId()).stream()
+                        .map(i -> new OrderLookup.Line(i.getId(), i.getVariantId(), i.getTitle(), i.getVariantTitle(), i.getSku(),
+                                i.getCurrentQuantity()))
+                        .toList()));
     }
 
     // ---------------------------------------------------------------- SalesStatistics

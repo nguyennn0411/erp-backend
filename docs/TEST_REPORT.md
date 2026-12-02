@@ -1,6 +1,36 @@
 # Báo cáo kiểm thử
 
-_Chạy ngày 2026-11-29 trên Windows 11, Java 21.0.11, Node 26, Docker Desktop 29.9. Mọi kết quả là từ lần chạy thực tế._
+_Phase 1–3 chạy ngày 2026-11-29, Phase 4 ngày 2026-12-01, trên Windows 11, Java 21.0.11, Node 26, Docker Desktop 29.9. Mọi kết quả là từ lần chạy thực tế._
+
+## Phase 4 — Inventory & Procurement
+
+| Bộ test | Lệnh | Kết quả |
+|---|---|---|
+| Backend toàn bộ (Phase 1–4) | `mvnw verify` (erp-backend) | **110/110 PASS**, BUILD SUCCESS |
+| Frontend typecheck / lint | `npm run typecheck`, `npm run lint` | PASS / 0 lỗi (6 cảnh báo cũ, không có ở file mới) |
+| Vitest | `npm test` | **24/24 PASS** |
+| Production build | `npm run build` | PASS (42 route, thêm 8 trang Phase 4) |
+| E2E trên image Docker production (V17–V18 áp lên database đang có dữ liệu thật của shop Shopify — 50 sản phẩm vẫn nguyên) | `npm run test:e2e` | **6/6 PASS** (Phase 1: 3, Phase 2: 1, Phase 3: 1, Phase 4: 1) |
+
+### Backend Phase 4 (mới: 8 test + 1 unit)
+| Lớp | Số test | Nội dung |
+|---|---|---|
+| `InventoryProcurementIT` | 8 | **Catalog:** danh mục cây (tên trùng không phân biệt hoa thường 409, chặn vòng lặp 422, không xóa danh mục đang dùng), thương hiệu, sản phẩm nội bộ 2 biến thể, SKU trùng khi tạo / thêm / sửa → `SKU_TAKEN`, đổi SKU, tìm biến thể, lọc theo danh mục. **Luồng #10 (nhập / xuất kho):** nhập 10 @100 với `requestId` → gửi lại trả cùng chứng từ, tồn không đổi; nhập 10 @200 → **BQ 150**, giá trị 3 000; xuất thiếu lý do 400, xuất vượt tồn 422, xuất 5 theo giá vốn 150; chuyển kho mang BQ sang kho đích; kho đích = kho nguồn 400; điều chỉnh −2; bật tồn âm → xuất xuống −1; sổ kho 4 bút toán, `tồn sau` khớp, tổng bút toán = tồn; **kiểm kê** (sổ sách 10 → đếm 7 → chốt: tồn 7, chốt lần 2 → `COUNT_CLOSED`); định giá 1 050 VND (bỏ kho âm); `UPDATE stock_movements` bị trigger chặn; ≥ 7 audit `inventory.*`. **Đồng thời:** 2 request xuất 6/10 song song → đúng một 201, một 422, còn 4. **Phân quyền theo kho:** Quản lý kho phạm vi kho A nhập được A, B → 403, chỉ thấy tồn và kho A; người mua không điều chỉnh / không nhập kho (403); công ty khác 404. **Fulfillment:** đơn Shopify (nhập qua `SalesImport`, biến thể ghép theo SKU) → số lượng Shopify 42 hiện cạnh tồn ERP; giữ 4/5 → khả dụng 1, xuất khác 2 bị chặn; giao 3 (lặp lại cùng `requestId` không trừ thêm) → tồn 2, giữ 1, 1 bút toán SALE; giao vượt → `OVER_FULFILLMENT`; đơn hủy trên Shopify → nhả hàng giữ, giữ lại → `ORDER_CANCELLED`. **Luồng #11 + quy trình mua hàng:** bảng giá NCC, người mua lập + gửi đề nghị; thủ kho không duyệt được (403); trưởng tài chính không lập được đề nghị (403); từ chối thiếu lý do 400; duyệt → tạo đơn mua (giá 55 000 từ bảng giá, 61 000 từ giá dự kiến, tổng 6 720 000), tạo lần 2 → `INVALID_STATUS`; phát hành; người mua không nhận hàng (403), thủ kho nhận 60 (lặp lại bỏ qua), nhận vượt → `OVER_RECEIPT`, tỷ giá ≠ 1 cho đơn VND → 400, nhận phần còn lại → RECEIVED, tồn 100/20, BQ 55 000; không hủy được đơn đã nhận; người mua không ghi thanh toán (403), trả vượt → `OVERPAYMENT`, trả 3 000 000 → PARTIAL, trả 3 720 000 → PAID + **COMPLETED**; đánh giá NCC 1 lần / đơn; không xóa NCC đã có đơn; dashboard; đủ audit từng giai đoạn. **Ngoại tệ:** đơn USD 2 × 199,99 = 399,98; nhận thiếu tỷ giá → `EXCHANGE_RATE_REQUIRED`; tỷ giá 25 400 → BQ 5 079 746 VND; đơn từ đề nghị chưa có giá → `PRICE_REQUIRED`; hủy đơn → đề nghị về APPROVED, đặt lại được. **Tự duyệt** → `SELF_APPROVAL_FORBIDDEN` |
+| `ShopifySignaturesTest` | +1 | Thông báo lỗi job chỉ giữ dòng đầu của nguyên nhân gốc, không chứa câu SQL / dữ liệu; tối đa 300 ký tự |
+| `MigrationIT`, `ModularityTest`, `CompanyRbacIT` | (cập nhật) | V1–V18, 110 quyền; 13 vai trò hệ thống; 20 module verify không vòng phụ thuộc |
+
+### Frontend Phase 4
+- **E2E `phase4.spec.ts`** (UI thật, API thật, công ty mới): tạo kho → tạo sản phẩm nội bộ có SKU → phiếu nhập 10 @120 000 → trang Tồn kho hiện khả dụng 10, Sổ kho có +10 → tạo NCC + bảng giá 100 000 → lập đề nghị mua và gửi duyệt → tạo đơn mua (đơn giá **tự gợi ý từ bảng giá NCC**) → phát hành → nhận toàn bộ → ghi nhận thanh toán 1 000 000 → đơn **Hoàn tất / Đã trả đủ** → tồn 20, giá vốn BQ **110 000** → dashboard mua hàng hiện NCC.
+
+### Lỗi thật phát hiện & đã sửa trong Phase 4
+- Jackson 3 từ chối body thiếu trường kiểu nguyên thủy (`boolean allowNegative`, `int quantity`…) → 400 "Malformed request": đổi sang kiểu wrapper + `@NotNull` ở mọi request record mới.
+- `VariantInfo.label()` (phương thức, không phải thành phần record) không được serialize → endpoint lookup trả record riêng có `label`.
+- Khóa i18n `orders.*` của đơn mua trùng với đơn bán hàng → đổi sang `purchaseOrders.*`.
+- Thanh điều hướng: `/procurement` khớp mọi trang con → chọn mục cụ thể nhất (`findNavItem`).
+
+### Giới hạn
+- Chưa đẩy tồn kho / fulfillment lên Shopify (cần scope ghi); ERP chỉ đọc số lượng Shopify để đối chiếu.
+- Chưa có load test cho khóa dòng tồn kho dưới tải cao (Phase 7).
 
 ## Phase 3 — Shopify & Commerce
 
@@ -126,7 +156,9 @@ _Chạy ngày 2026-11-29 trên Windows 11, Java 21.0.11, Node 26, Docker Desktop
 | 8 | Kết nối Shopify với môi trường kiểm thử hợp lệ | **PASS** (shop thật, 2026-12-01, thủ công) + FakeShopify trong ShopifyIT |
 | 9 | Đồng bộ đơn hàng | ✅ ShopifyIT (đồng bộ toàn bộ, gia tăng, webhook) |
 | 14 | Idempotency webhook/jobs | ✅ ShopifyIT (webhook id trùng, đồng bộ lại không tạo trùng, job pending duy nhất) |
-| 10–12 | Kho, mua hàng, thu chi | Phase 4–5 |
+| 10 | Nhập/xuất kho | ✅ InventoryProcurementIT (nhập, xuất, chuyển, điều chỉnh, kiểm kê, giá vốn BQ, chính sách tồn âm, idempotency, đồng thời), E2E phase4 |
+| 11 | Purchase Request → Purchase Order | ✅ InventoryProcurementIT (duyệt bởi người khác, tách nhiệm vụ, nhận hàng, thanh toán, hoàn tất, ngoại tệ), E2E phase4 |
+| 12 | Thu chi và báo cáo lợi nhuận | Phase 5 |
 
 ## Giới hạn / chưa kiểm chứng
 - **GitHub Actions CI** (`.github/workflows/ci.yml`) đã viết nhưng **chưa chạy** — repo chưa có remote GitHub.

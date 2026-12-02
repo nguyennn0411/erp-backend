@@ -18,7 +18,7 @@ class ModularityTest {
                 .contains("shared", "modules.identity", "modules.company", "modules.access", "modules.audit",
                         "modules.analytics", "modules.organization", "modules.employees", "modules.attendance", "modules.leave",
                         "modules.payroll", "modules.kpi", "modules.projects", "modules.tasks", "modules.stores", "modules.shopify",
-                        "modules.products", "modules.customers", "modules.sales");
+                        "modules.products", "modules.customers", "modules.sales", "modules.inventory", "modules.procurement");
     }
 
     @Test

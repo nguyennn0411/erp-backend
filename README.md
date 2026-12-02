@@ -8,7 +8,7 @@ Hệ thống quản trị doanh nghiệp đa công ty / đa chi nhánh / đa c�
 | Frontend | Next.js 16.4 (App Router, Cache Components), React 19, TypeScript strict, Tailwind CSS 4, shadcn/ui (Radix), TanStack Query 5 / Table 9, React Hook Form + Zod 4, Recharts, lucide |
 | Hạ tầng | PostgreSQL 18, Redis 8, MinIO (S3), Caddy (HTTPS), Prometheus, Docker Compose, GitHub Actions |
 
-**Trạng thái:** Phase 1 (Foundation), Phase 2 (HRM & Projects) và Phase 3 (Shopify & Commerce — đã kết nối và đồng bộ shop thật 2026-12-01) đã hoàn thành và được kiểm thử. Xem [docs/PROGRESS.md](docs/PROGRESS.md) và [docs/TEST_REPORT.md](docs/TEST_REPORT.md).
+**Trạng thái:** Phase 1 (Foundation), Phase 2 (HRM & Projects), Phase 3 (Shopify & Commerce — đã kết nối và đồng bộ shop thật 2026-12-01) và Phase 4 (Inventory & Procurement) đã hoàn thành và được kiểm thử. Xem [docs/PROGRESS.md](docs/PROGRESS.md) và [docs/TEST_REPORT.md](docs/TEST_REPORT.md).
 
 Dự án gồm **2 repository** đặt cạnh nhau trong cùng thư mục cha:
 
@@ -16,7 +16,8 @@ Dự án gồm **2 repository** đặt cạnh nhau trong cùng thư mục cha:
 <thư mục cha>/
 ├─ erp-backend/    (repo này) Spring Boot API, hạ tầng triển khai, tài liệu
 │  ├─ src/         com.company.erp.shared + modules/{identity,company,access,audit,analytics,organization,
-│  │               employees,attendance,leave,payroll,kpi,projects,tasks,stores,shopify,products,customers,sales}
+│  │               employees,attendance,leave,payroll,kpi,projects,tasks,stores,shopify,products,customers,sales,
+│  │               inventory,procurement}
 │  ├─ infrastructure/  docker/Caddyfile, monitoring/prometheus.yml, backup/*.ps1
 │  ├─ scripts/     setup-env.ps1, dev-api.ps1
 │  ├─ docs/        PROGRESS, ARCHITECTURE, DATABASE, API, TEST_REPORT
@@ -55,6 +56,8 @@ cd ..\erp-frontend; npm install; $env:ERP_API_URL="http://localhost:8080"; npm r
 Mở `http://localhost:3000` → đăng nhập bằng `ERP_BOOTSTRAP_ADMIN_EMAIL` / `ERP_BOOTSTRAP_ADMIN_PASSWORD` trong `.env` → hệ thống bắt buộc đổi mật khẩu → vào **Quản trị hệ thống › Quản lý công ty** để tạo công ty đầu tiên.
 
 **Phase 2:** sau khi tạo công ty, vào **Công ty › Phòng ban** và **Nhân sự › Hồ sơ nhân viên**; liên kết nhân viên với tài khoản để người đó dùng **Nhân sự › Cổng nhân viên** (chấm công, nghỉ phép, phiếu lương, KPI). Dự án ở **Công việc & Dự án**.
+
+**Phase 4:** **Sản phẩm & Kho › Kho hàng** (tạo kho) → **Sản phẩm** (sản phẩm nội bộ, SKU, danh mục) → **Nhập / xuất kho** (nhập, xuất, chuyển, điều chỉnh, kiểm kê) → **Tồn kho** / **Sổ kho**. Mua hàng: **Nhà cung cấp & Mua hàng › Nhà cung cấp** (bảng giá) → **Đề nghị mua hàng** (gửi duyệt, người khác duyệt) → **Đơn mua hàng** (phát hành, nhận hàng vào kho, ghi nhận thanh toán). Giữ hàng / giao đơn Shopify từ kho: mở đơn ở **CRM & Kinh doanh › Đơn hàng**.
 
 Swagger UI (dev): `http://localhost:8080/swagger-ui.html`.
 

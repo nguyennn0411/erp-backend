@@ -81,7 +81,7 @@ class CompanyRbacIT extends IntegrationTest {
         assertThat(perms).contains("company:manage", "member:delete", "role:create", "audit:export");
 
         JsonNode roles = body(owner.get("/api/v1/roles"));
-        assertThat(roles.size()).isEqualTo(12);
+        assertThat(roles.size()).isEqualTo(13);
         List<String> codes = new ArrayList<>();
         roles.forEach(r -> codes.add(r.get("code").asString()));
         assertThat(codes).contains("OWNER", "CEO", "HR_MANAGER", "FINANCE_MANAGER", "ACCOUNTANT", "EMPLOYEE", "AUDITOR", "GUEST");
@@ -273,7 +273,7 @@ class CompanyRbacIT extends IntegrationTest {
         JsonNode s = body(owner.get("/api/v1/dashboard/summary"));
         assertThat(s.get("members").get("activeMembers").asLong()).isEqualTo(2);
         assertThat(s.get("branches").get("total").asLong()).isEqualTo(1);
-        assertThat(s.get("members").get("roles").asLong()).isEqualTo(12);
+        assertThat(s.get("members").get("roles").asLong()).isEqualTo(13);
         assertThat(s.get("recentActivity").size()).isGreaterThan(0);
     }
 }

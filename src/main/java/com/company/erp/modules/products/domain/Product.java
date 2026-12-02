@@ -42,6 +42,12 @@ public class Product extends BaseEntity {
     @Column(nullable = false, length = 20, updatable = false)
     private Source source;
 
+    @Column(name = "category_id")
+    private UUID categoryId;
+
+    @Column(name = "brand_id")
+    private UUID brandId;
+
     protected Product() {
     }
 
@@ -59,6 +65,14 @@ public class Product extends BaseEntity {
         if (status != null) this.status = status;
     }
 
+    /** ERP-owned classification; never overwritten by store imports. */
+    public void classify(UUID categoryId, UUID brandId) {
+        this.categoryId = categoryId;
+        this.brandId = brandId;
+    }
+
+    public UUID getCategoryId() { return categoryId; }
+    public UUID getBrandId() { return brandId; }
     public UUID getCompanyId() { return companyId; }
     public String getName() { return name; }
     public String getDescription() { return description; }

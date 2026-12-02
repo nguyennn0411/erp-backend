@@ -94,8 +94,35 @@ Xem [API.md](API.md) mục Phase 2.
 - Còn lại: URL quick tunnel đổi mỗi lần khởi động — production cần tên miền cố định (Caddy) và cập nhật URL trong app Shopify; chưa kiểm thử webhook do Shopify thật gửi tới.
 - Webhook tuân thủ (`customers/data_request`, `customers/redact`, `shop/redact`) phải khai báo trong cấu hình app (`shopify.app.toml`, `compliance_topics`), không qua API — cần làm khi tạo app.
 - Đơn hàng cũ hơn 60 ngày cần scope được phê duyệt `read_all_orders`.
-- Hoàn tiền/giao hàng: mới lưu tổng hoàn tiền và trạng thái; chi tiết refund/fulfillment → Phase 4 (Fulfillment).
-- Đồng bộ ngược (ERP → Shopify), tồn kho thực, giá vốn, tạo sản phẩm nội bộ → Phase 4. Bulk operations cho shop rất lớn chưa dùng.
+- Hoàn tiền chi tiết (refund lines) chưa đồng bộ — chỉ lưu tổng hoàn tiền và trạng thái. Giao hàng trong ERP: xem Phase 4.
+- Bulk operations cho shop rất lớn chưa dùng.
 - Bản dịch tiếng Anh cho Phase 3 chưa có (fallback tiếng Việt).
 
-### Bước tiếp theo — Phase 4 (Inventory & Procurement)
+## Phase 4 — Inventory & Procurement ✅ (2026-12-01)
+
+### Chức năng đã hoàn thành (DB, API, UI, phân quyền, test)
+- **Danh mục sản phẩm nội bộ (PIM / SKU):** tạo sản phẩm nội bộ nhiều biến thể; sửa / thêm biến thể (SKU, tên, mã vạch, đơn vị); **SKU duy nhất trong công ty, không phân biệt hoa thường** (kiểm tra ở service + unique index); danh mục dạng cây (chặn vòng lặp) và thương hiệu, lọc theo danh mục/thương hiệu; bộ chọn sản phẩm tìm theo SKU / tên / mã vạch. Sản phẩm Shopify vẫn ghép theo SKU; danh mục, thương hiệu, SKU, đơn vị do ERP quản lý.
+- **Kho hàng:** nhiều kho/công ty, gắn chi nhánh, trạng thái, **chính sách tồn âm theo kho** (mặc định cấm); phân quyền **theo kho** (phạm vi WAREHOUSE: thủ kho chỉ thấy và thao tác kho được giao); không xóa kho đã phát sinh.
+- **Tồn kho & sổ kho:** tồn theo (kho, biến thể): tồn thực, đang giữ, khả dụng, **giá vốn bình quân gia quyền di động** (tiền tệ gốc công ty, 4 chữ số, HALF_UP), mức tồn tối thiểu + **cảnh báo tồn thấp**, giá trị tồn theo kho; **sổ kho chỉ ghi thêm** (trigger DB chặn UPDATE) với tồn sau / giá vốn sau mỗi bút toán; đối chiếu số lượng Shopify báo cáo (chỉ đọc); xuất CSV.
+- **Chứng từ kho:** nhập kho (có đơn giá vốn), xuất kho (bắt buộc lý do), chuyển kho (mang giá vốn sang kho đích), điều chỉnh (số có dấu, cần quyền `inventory:approve`), **kiểm kê** (mở phiếu chụp tồn sổ sách → nhập số đếm → chốt: tồn thực = số đếm, sinh bút toán điều chỉnh). Mỗi chứng từ ghi sổ trọn vẹn trong 1 transaction.
+- **Nhất quán & idempotency:** mọi thay đổi tồn đi qua `StockLedger`: khóa dòng tồn (`SELECT … FOR UPDATE` + refresh), kiểm tra chính sách (không xuất vượt tồn **khả dụng** = tồn thực − đang giữ), ghi bút toán cùng transaction; khóa idempotency duy nhất trên mỗi bút toán (`DOC:…`, `FUL:…`) + `requestId` do client gửi trên chứng từ / nhận hàng / giao hàng → gửi lại không ghi sổ 2 lần. Test song song: 2 lệnh xuất 6/10 đồng thời → đúng 1 thành công.
+- **Giữ hàng & giao hàng (Fulfillment):** trên đơn Shopify: giữ hàng ở một kho (giảm khả dụng), giao một phần / toàn bộ (bút toán SALE, tiêu thụ hàng giữ), không giao vượt số còn lại, mã vận đơn; **đơn bị hủy trên Shopify → tự nhả hàng giữ** (sự kiện `OrderCancelledEvent`). Trạng thái giao hàng trên Shopify không bị thay đổi.
+- **Nhà cung cấp:** hồ sơ (mã, MST, liên hệ, hạn thanh toán, tiền tệ, trạng thái), **bảng giá theo sản phẩm** (mã hàng NCC, đơn giá, thời gian giao, SL tối thiểu — Supplier Mapping), **đánh giá** chất lượng / giao hàng (1 lần / đơn mua đã nhận), điểm trung bình.
+- **Quy trình mua hàng:** Đề nghị mua (nháp → gửi duyệt) → **Duyệt / từ chối** (`purchase_request:approve`, **không tự duyệt đề nghị của mình**, từ chối bắt buộc lý do) → **Đơn mua** (từ đề nghị: đơn giá lấy từ bảng giá NCC cùng tiền tệ, nếu không thì giá dự kiến; hoặc tạo trực tiếp) → phát hành (khóa dòng/giá, mọi dòng phải có giá) → **Nhận hàng** (một phần / toàn bộ, chặn nhận vượt, cần thêm `inventory:create` tại kho nhận, idempotent; đơn ngoại tệ bắt buộc tỷ giá → giá vốn nhập kho theo tiền tệ gốc) → **Thanh toán** (`purchase_order:approve`, không vượt công nợ, 2 chữ số) → **Hoàn tất** tự động khi đã nhận đủ và trả đủ. Hủy đơn chưa nhận → đề nghị trở về "Đã duyệt". **Audit từng giai đoạn.**
+- **Tổng quan mua hàng:** đề nghị chờ duyệt / chờ đặt, đơn đang mở, **công nợ phải trả theo từng tiền tệ (không cộng gộp)**, NCC chi tiêu nhiều nhất 12 tháng, đơn gần đây; xuất CSV đơn mua.
+- **Phân quyền:** 25 quyền mới (warehouse, inventory, supplier, purchase_request, purchase_order), vai trò hệ thống mới **PURCHASER**; cập nhật CEO, Quản lý kho, Trưởng tài chính, Kế toán, Trưởng kinh doanh, Kiểm toán viên. Tách nhiệm vụ: người mua không tự nhập kho, không ghi nhận thanh toán; người đề nghị không tự duyệt.
+
+### Nguồn dữ liệu gốc (bổ sung)
+| Dữ liệu | Nguồn gốc |
+|---|---|
+| Kho, tồn kho, giá vốn, sổ kho, giữ hàng, giao hàng từ kho | ERP |
+| Nhà cung cấp, bảng giá NCC, đề nghị / đơn mua, nhận hàng, thanh toán NCC | ERP |
+| Số lượng tồn trên Shopify | Shopify (chỉ đọc, hiển thị để đối chiếu) |
+
+### Còn thiếu / để phase sau
+- **Đồng bộ tồn kho lên Shopify** (ERP → Shopify) và tạo fulfillment trên Shopify: cần scope ghi (`write_inventory`, `write_fulfillments`) — chưa làm; ERP hiện chỉ đọc số lượng Shopify.
+- Báo giá NCC (quotations) và hợp đồng NCC → Phase 5 (Contracts). Duyệt điều chỉnh tồn kho qua Trung tâm phê duyệt tập trung → Phase 5 (hiện dùng quyền `inventory:approve`).
+- Thanh toán NCC chỉ là theo dõi, chưa phải bút toán kế toán (Phase 5 Finance). Chưa quản lý lô / hạn dùng / serial, vị trí kệ.
+- Bản dịch tiếng Anh cho Phase 4 chưa có (fallback tiếng Việt).
+
+### Bước tiếp theo — Phase 5 (Finance & CRM)
