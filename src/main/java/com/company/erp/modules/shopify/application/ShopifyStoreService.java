@@ -41,7 +41,24 @@ public class ShopifyStoreService {
 
     public record ConnectionView(UUID storeId, String shopDomain, String shopName, String scopes, String apiVersion,
             boolean connected, boolean expiringToken, Instant accessTokenExpiresAt, Instant refreshTokenExpiresAt,
-            Instant connectedAt, Instant productsSyncedAt, Instant customersSyncedAt, Instant ordersSyncedAt) {
+            Instant connectedAt, Instant productsSyncedAt, Instant customersSyncedAt, Instant ordersSyncedAt, List<String> missingScopes) {
+    }
+
+    /** Configured scopes the shop has not granted yet (write_x implies read_x). Non-empty = reconnect to approve them. */
+    static List<String> missingScopes(String wanted, String granted) {
+        java.util.Set<String> have = new java.util.HashSet<>();
+        for (String s : (granted == null ? "" : granted).split(",")) {
+            String t = s.trim();
+            if (t.isEmpty()) continue;
+            have.add(t);
+            if (t.startsWith("write_")) have.add("read_" + t.substring(6));
+        }
+        List<String> out = new java.util.ArrayList<>();
+        for (String s : wanted.split(",")) {
+            String t = s.trim();
+            if (!t.isEmpty() && !have.contains(t)) out.add(t);
+        }
+        return out;
     }
 
     public record JobView(UUID id, String type, String status, String trigger, int attempts, int maxAttempts, Instant runAfter,
@@ -109,7 +126,7 @@ public class ShopifyStoreService {
         if (c == null) return null;
         return new ConnectionView(storeId, c.getShopDomain(), c.getShopName(), c.getScopes(), c.getApiVersion(), c.hasToken(),
                 c.getAccessTokenExpiresAt() != null, c.getAccessTokenExpiresAt(), c.getRefreshTokenExpiresAt(), c.getConnectedAt(),
-                c.getProductsSyncedAt(), c.getCustomersSyncedAt(), c.getOrdersSyncedAt());
+                c.getProductsSyncedAt(), c.getCustomersSyncedAt(), c.getOrdersSyncedAt(), missingScopes(properties.scopes(), c.getScopes()));
     }
 
     @Transactional

@@ -39,7 +39,7 @@ public interface StoreDirectory {
 
     record StoreInfo(UUID id, UUID companyId, String code, String name, String shopDomain, String status,
             String connectionStatus, String currency, String timezone, boolean syncEnabled, int syncIntervalMinutes,
-            Instant lastSyncedAt) {
+            Instant lastSyncedAt, int handlingDays) {
         public boolean connected() {
             return "CONNECTED".equals(connectionStatus);
         }

@@ -8,6 +8,8 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Table;
 
+import org.hibernate.annotations.ColumnTransformer;
+
 import com.company.erp.shared.persistence.BaseEntity;
 
 /** Order synced from a store. Shopify is the source of truth: the ERP copy is read-only. */
@@ -63,6 +65,23 @@ public class SalesOrder extends BaseEntity {
     @Column(name = "external_updated_at")
     private Instant externalUpdatedAt;
 
+    @Column(length = 5000)
+    private String note;
+
+    @Column(name = "shipping_name", length = 255)
+    private String shippingName;
+
+    @Column(name = "shipping_phone", length = 50)
+    private String shippingPhone;
+
+    /** JSON of {@code SalesImport.ShippingData} (protected customer data). */
+    @Column(name = "shipping_address", columnDefinition = "jsonb")
+    @ColumnTransformer(write = "?::jsonb")
+    private String shippingAddress;
+
+    @Column(name = "shipping_method", length = 255)
+    private String shippingMethod;
+
     protected SalesOrder() {
     }
 
@@ -90,6 +109,20 @@ public class SalesOrder extends BaseEntity {
         this.externalUpdatedAt = externalUpdatedAt;
     }
 
+    public void shipping(String note, String shippingName, String shippingPhone, String shippingAddressJson, String shippingMethod) {
+        this.note = cut(note, 5000);
+        this.shippingName = cut(shippingName, 255);
+        this.shippingPhone = cut(shippingPhone, 50);
+        this.shippingAddress = shippingAddressJson;
+        this.shippingMethod = cut(shippingMethod, 255);
+    }
+
+    private static String cut(String s, int max) {
+        if (s == null || s.isBlank()) return null;
+        String t = s.trim();
+        return t.length() > max ? t.substring(0, max) : t;
+    }
+
     public void redactEmail() {
         this.email = null;
     }
@@ -110,4 +143,9 @@ public class SalesOrder extends BaseEntity {
     public Instant getCancelledAt() { return cancelledAt; }
     public Instant getClosedAt() { return closedAt; }
     public Instant getExternalUpdatedAt() { return externalUpdatedAt; }
+    public String getNote() { return note; }
+    public String getShippingName() { return shippingName; }
+    public String getShippingPhone() { return shippingPhone; }
+    public String getShippingAddress() { return shippingAddress; }
+    public String getShippingMethod() { return shippingMethod; }
 }

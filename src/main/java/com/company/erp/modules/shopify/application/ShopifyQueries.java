@@ -27,9 +27,12 @@ final class ShopifyQueries {
             id name email createdAt updatedAt cancelledAt closedAt displayFinancialStatus displayFulfillmentStatus
             currentTotalPriceSet { shopMoney { amount currencyCode } }
             totalRefundedSet { shopMoney { amount currencyCode } }
+            note
+            shippingAddress { name company phone address1 address2 city province zip country countryCodeV2 }
+            shippingLine { title }
             customer { %s }
             lineItems(first: 50) { nodes { id title variantTitle sku quantity currentQuantity
-              originalUnitPriceSet { shopMoney { amount } } variant { id } } }
+              originalUnitPriceSet { shopMoney { amount } } variant { id } customAttributes { key value } } }
             """.formatted(CUSTOMER_FIELDS);
 
     static final String PRODUCTS = """
@@ -62,6 +65,27 @@ final class ShopifyQueries {
     static final String PRODUCT = "query Product($id: ID!) { product(id: $id) { %s } }".formatted(PRODUCT_FIELDS);
     static final String CUSTOMER = "query Customer($id: ID!) { customer(id: $id) { %s } }".formatted(CUSTOMER_FIELDS);
     static final String ORDER = "query Order($id: ID!) { order(id: $id) { %s } }".formatted(ORDER_FIELDS);
+
+    /** Open work of an order at merchant-managed locations (needs read_merchant_managed_fulfillment_orders). */
+    static final String FULFILLMENT_ORDERS = """
+            query FulfillmentOrders($id: ID!) {
+              order(id: $id) {
+                fulfillmentOrders(first: 20) {
+                  nodes { id status lineItems(first: 100) { nodes { id remainingQuantity lineItem { id } } } }
+                }
+              }
+            }
+            """;
+
+    /** Creates a fulfillment (needs write_merchant_managed_fulfillment_orders); the store e-mails the buyer if notifyCustomer. */
+    static final String FULFILLMENT_CREATE = """
+            mutation FulfillmentCreate($fulfillment: FulfillmentInput!) {
+              fulfillmentCreate(fulfillment: $fulfillment) {
+                fulfillment { id status }
+                userErrors { field message }
+              }
+            }
+            """;
 
     static final String WEBHOOK_CREATE = """
             mutation WebhookCreate($topic: WebhookSubscriptionTopic!, $webhookSubscription: WebhookSubscriptionInput!) {

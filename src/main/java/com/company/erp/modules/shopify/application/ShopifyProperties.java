@@ -19,7 +19,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 public record ShopifyProperties(
         String clientId,
         String clientSecret,
-        @DefaultValue("read_products,read_orders,read_customers") String scopes,
+        @DefaultValue("read_products,read_orders,read_customers,read_merchant_managed_fulfillment_orders,write_merchant_managed_fulfillment_orders") String scopes,
         @DefaultValue("2026-10") String apiVersion,
         String redirectUri,
         String webhookBaseUrl,

@@ -29,6 +29,7 @@ import com.company.erp.modules.sales.domain.OrderItem;
 import com.company.erp.modules.sales.domain.SalesOrder;
 import com.company.erp.modules.sales.repository.OrderItemRepository;
 import com.company.erp.modules.sales.repository.OrderRepository;
+import com.company.erp.modules.sales.repository.OrderWorkRepository;
 import com.company.erp.modules.stores.StoreDirectory;
 import com.company.erp.shared.auditing.AuditPublisher;
 import com.company.erp.shared.exceptions.ErpException;
@@ -37,6 +38,8 @@ import com.company.erp.shared.pagination.PageResponse;
 import com.company.erp.shared.security.AccessControl;
 import com.company.erp.shared.security.PermissionDeniedException;
 import com.company.erp.shared.security.ScopeType;
+
+import tools.jackson.databind.json.JsonMapper;
 
 /** Orders synced from stores. Read access: order:read company-wide or STORE-scoped. */
 @Service
@@ -52,10 +55,14 @@ public class OrderService implements SalesImport, SalesStatistics, OrderLookup {
     }
 
     public record ItemView(UUID id, String title, String variantTitle, String sku, int quantity, int currentQuantity,
-            BigDecimal unitPrice, UUID variantId) {
+            BigDecimal unitPrice, UUID variantId, List<SalesImport.Attribute> attributes) {
     }
 
-    public record OrderDetail(OrderRow order, List<ItemView> items, String externalId, Instant closedAt, Instant externalUpdatedAt) {
+    public record WorkView(String stage, Instant dueAt, UUID assigneeUserId, String flag) {
+    }
+
+    public record OrderDetail(OrderRow order, List<ItemView> items, String externalId, Instant closedAt, Instant externalUpdatedAt,
+            String note, SalesImport.ShippingData shipping, String shippingMethod, WorkView work) {
     }
 
     public record Filter(UUID storeId, UUID customerId, String financialStatus, String fulfillmentStatus, Instant from, Instant to,
@@ -70,9 +77,16 @@ public class OrderService implements SalesImport, SalesStatistics, OrderLookup {
     private final AccessControl access;
     private final AuditPublisher audit;
     private final ApplicationEventPublisher events;
+    private final OrderWorkRepository works;
+    private final OrderWorkService workflow;
+    private final JsonMapper json;
 
     public OrderService(OrderRepository orders, OrderItemRepository items, StoreDirectory stores, CustomerImport customers,
-            ProductCatalog catalog, AccessControl access, AuditPublisher audit, ApplicationEventPublisher events) {
+            ProductCatalog catalog, AccessControl access, AuditPublisher audit, ApplicationEventPublisher events, OrderWorkRepository works,
+            OrderWorkService workflow, JsonMapper json) {
+        this.works = works;
+        this.workflow = workflow;
+        this.json = json;
         this.events = events;
         this.orders = orders;
         this.items = items;
@@ -104,9 +118,12 @@ public class OrderService implements SalesImport, SalesStatistics, OrderLookup {
         SalesOrder o = orders.findByIdAndCompanyId(id, companyId).orElseThrow(() -> ErpException.notFound("order"));
         access.require("order:read", ScopeType.STORE, o.getStoreId());
         List<ItemView> lines = items.findByOrderIdOrderByTitleAsc(o.getId()).stream().map(i -> new ItemView(i.getId(), i.getTitle(),
-                i.getVariantTitle(), i.getSku(), i.getQuantity(), i.getCurrentQuantity(), i.getUnitPrice(), i.getVariantId())).toList();
+                i.getVariantTitle(), i.getSku(), i.getQuantity(), i.getCurrentQuantity(), i.getUnitPrice(), i.getVariantId(),
+                OrderJson.attributes(json, i.getCustomAttributes()))).toList();
+        WorkView work = works.findByOrderId(o.getId()).map(w -> new WorkView(w.getStage().name(), w.getDueAt(), w.getAssigneeUserId(),
+                w.getFlag() == null ? null : w.getFlag().name())).orElse(null);
         return new OrderDetail(rowMapper(companyId, List.of(o)).apply(o), lines, o.getExternalId(), o.getClosedAt(),
-                o.getExternalUpdatedAt());
+                o.getExternalUpdatedAt(), o.getNote(), OrderJson.shipping(json, o), o.getShippingMethod(), work);
     }
 
     @Transactional(readOnly = true)
@@ -141,6 +158,9 @@ public class OrderService implements SalesImport, SalesStatistics, OrderLookup {
         int count = d.items().stream().mapToInt(SalesImport.ItemData::currentQuantity).sum();
         o.apply(d.name(), customerId, d.email(), d.financialStatus(), d.fulfillmentStatus(), d.currency(), d.totalPrice(),
                 d.totalRefunded(), count, d.placedAt(), d.cancelledAt(), d.closedAt(), d.updatedAt());
+        SalesImport.ShippingData ship = d.shipping();
+        o.shipping(d.note(), ship == null ? null : ship.name(), ship == null ? null : ship.phone(),
+                ship == null ? null : OrderJson.write(json, ship), d.shippingMethod());
         orders.saveAndFlush(o);
         Map<String, OrderItem> existing = new HashMap<>();
         items.findByOrderId(o.getId()).forEach(i -> existing.put(i.getExternalId(), i));
@@ -150,9 +170,11 @@ public class OrderService implements SalesImport, SalesStatistics, OrderLookup {
             OrderItem item = existing.getOrDefault(it.externalId(), new OrderItem(companyId, o.getId(), it.externalId()));
             item.apply(it.title(), it.variantTitle(), it.sku(), it.quantity(), it.currentQuantity(), it.unitPrice(),
                     it.externalVariantId(), catalog.variantIdForExternal(storeId, it.externalVariantId()).orElse(null));
+            item.attributes(OrderJson.write(json, it.attributes() == null ? List.of() : it.attributes()));
             items.save(item);
         }
         existing.values().stream().filter(i -> !seen.contains(i.getExternalId())).forEach(items::delete);
+        workflow.track(o, OrderJson.signature(d.items()), created ? null : Boolean.valueOf(becameCancelled));
         if (becameCancelled && !created) events.publishEvent(new OrderCancelledEvent(companyId, o.getId()));
         return created;
     }
@@ -160,12 +182,14 @@ public class OrderService implements SalesImport, SalesStatistics, OrderLookup {
     @Override
     @Transactional
     public int redactCustomerEmails(UUID companyId, UUID storeId, UUID customerId) {
+        orders.redactItemAttributes(companyId, storeId, customerId);
         return orders.redactEmails(companyId, storeId, customerId);
     }
 
     @Override
     @Transactional
     public int redactStoreEmails(UUID companyId, UUID storeId) {
+        orders.redactItemAttributes(companyId, storeId, null);
         return orders.redactStoreEmails(companyId, storeId);
     }
 
@@ -181,8 +205,8 @@ public class OrderService implements SalesImport, SalesStatistics, OrderLookup {
     @Transactional(readOnly = true)
     public Optional<OrderSnapshot> find(UUID companyId, UUID orderId) {
         return orders.findById(orderId).filter(o -> o.getCompanyId().equals(companyId)).map(o -> new OrderSnapshot(o.getId(),
-                o.getStoreId(), o.getName(), o.getFulfillmentStatus(), o.getCancelledAt(), items.findByOrderId(o.getId()).stream()
-                        .map(i -> new OrderLookup.Line(i.getId(), i.getVariantId(), i.getTitle(), i.getVariantTitle(), i.getSku(),
+                o.getStoreId(), o.getExternalId(), o.getName(), o.getFulfillmentStatus(), o.getCancelledAt(), items.findByOrderId(o.getId()).stream()
+                        .map(i -> new OrderLookup.Line(i.getId(), i.getExternalId(), i.getVariantId(), i.getTitle(), i.getVariantTitle(), i.getSku(),
                                 i.getCurrentQuantity()))
                         .toList()));
     }

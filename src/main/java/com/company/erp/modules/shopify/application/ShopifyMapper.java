@@ -9,6 +9,7 @@ import com.company.erp.modules.customers.CustomerImport.CustomerData;
 import com.company.erp.modules.products.ProductCatalog.ListingData;
 import com.company.erp.modules.products.ProductCatalog.VariantData;
 import com.company.erp.modules.sales.SalesImport.ItemData;
+import com.company.erp.modules.sales.SalesImport;
 import com.company.erp.modules.sales.SalesImport.OrderData;
 
 import tools.jackson.databind.JsonNode;
@@ -41,15 +42,28 @@ final class ShopifyMapper {
     static OrderData order(JsonNode o) {
         List<ItemData> items = new ArrayList<>();
         for (JsonNode li : nodes(o.path("lineItems"))) {
+            List<SalesImport.Attribute> attributes = new ArrayList<>();
+            for (JsonNode a : li.path("customAttributes")) {
+                String key = text(a, "key");
+                if (key != null && !key.startsWith("_")) attributes.add(new SalesImport.Attribute(key, text(a, "value"))); // _x = hidden
+            }
             items.add(new ItemData(text(li, "id"), text(li, "title"), text(li, "variantTitle"), text(li, "sku"),
                     li.path("quantity").asInt(0), li.path("currentQuantity").asInt(li.path("quantity").asInt(0)),
-                    money(li.path("originalUnitPriceSet").path("shopMoney").path("amount")), text(li.path("variant"), "id")));
+                    money(li.path("originalUnitPriceSet").path("shopMoney").path("amount")), text(li.path("variant"), "id"), attributes));
         }
         JsonNode total = o.path("currentTotalPriceSet").path("shopMoney");
         return new OrderData(text(o, "id"), text(o, "name"), text(o, "email"), text(o, "displayFinancialStatus"),
                 text(o, "displayFulfillmentStatus"), text(total, "currencyCode"), money(total.path("amount")),
                 money(o.path("totalRefundedSet").path("shopMoney").path("amount")), instant(o, "createdAt"),
-                instant(o, "cancelledAt"), instant(o, "closedAt"), instant(o, "updatedAt"), items);
+                instant(o, "cancelledAt"), instant(o, "closedAt"), instant(o, "updatedAt"), items, text(o, "note"), shipping(o.path("shippingAddress")),
+                text(o.path("shippingLine"), "title"));
+    }
+
+    /** Null when absent or hidden (protected customer data not granted). */
+    static SalesImport.ShippingData shipping(JsonNode a) {
+        if (a == null || a.isMissingNode() || a.isNull()) return null;
+        return new SalesImport.ShippingData(text(a, "name"), text(a, "company"), text(a, "phone"), text(a, "address1"), text(a, "address2"),
+                text(a, "city"), text(a, "province"), text(a, "zip"), text(a, "country"), text(a, "countryCodeV2"));
     }
 
     static Iterable<JsonNode> nodes(JsonNode connection) {

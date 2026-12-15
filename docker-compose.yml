@@ -116,6 +116,18 @@ services:
       - ./infrastructure/docker/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddydata:/data
 
+  # Fixed public HTTPS address without opening ports: a Cloudflare named tunnel to the web container.
+  # Create the tunnel in Cloudflare Zero Trust (Networks › Tunnels), add a public hostname -> http://web:3000,
+  # put its token in CLOUDFLARE_TUNNEL_TOKEN. Then: docker compose --profile app --profile tunnel up -d
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    depends_on: [web]
+
   prometheus:
     image: prom/prometheus:latest
     profiles: ["monitoring"]

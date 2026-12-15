@@ -33,10 +33,11 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 class StoreController {
 
     record StoreRequest(@NotBlank @Pattern(regexp = "[A-Za-z0-9_-]{1,50}") String code, @NotBlank @Size(max = 200) String name,
-            Store.Status status, Boolean syncEnabled, @Min(5) @Max(1440) Integer syncIntervalMinutes, Long version) {
+            Store.Status status, Boolean syncEnabled, @Min(5) @Max(1440) Integer syncIntervalMinutes, @Min(0) @Max(60) Integer handlingDays,
+            Long version) {
         StoreService.StoreCommand toCommand() {
             return new StoreService.StoreCommand(code, name, status, syncEnabled == null || syncEnabled,
-                    syncIntervalMinutes == null ? 15 : syncIntervalMinutes, version);
+                    syncIntervalMinutes == null ? 15 : syncIntervalMinutes, handlingDays == null ? 3 : handlingDays, version);
         }
     }
 

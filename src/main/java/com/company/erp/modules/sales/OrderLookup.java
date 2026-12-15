@@ -10,10 +10,11 @@ public interface OrderLookup {
 
     Optional<OrderSnapshot> find(UUID companyId, UUID orderId);
 
-    record OrderSnapshot(UUID id, UUID storeId, String name, String fulfillmentStatus, Instant cancelledAt, List<Line> lines) {
+    record OrderSnapshot(UUID id, UUID storeId, String externalId, String name, String fulfillmentStatus, Instant cancelledAt,
+            List<Line> lines) {
     }
 
     /** currentQuantity = ordered quantity minus removed / refunded units (what still has to ship). */
-    record Line(UUID itemId, UUID variantId, String title, String variantTitle, String sku, int currentQuantity) {
+    record Line(UUID itemId, String externalId, UUID variantId, String title, String variantTitle, String sku, int currentQuantity) {
     }
 }

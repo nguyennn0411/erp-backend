@@ -284,3 +284,24 @@ Mã lỗi chung: `INVALID_STATUS` 422 (sai thứ tự trạng thái), `CONCURREN
 | POST | `/{id}/receipts` `{requestId, exchangeRate, lines:[{lineId, quantity}]?}` | `purchase_order:update` **và** `inventory:create`@kho nhận — `OVER_RECEIPT`, `EXCHANGE_RATE_REQUIRED`, `INVALID_EXCHANGE_RATE`, `NOTHING_TO_RECEIVE` |
 | POST | `/{id}/payments` `{amount, paidOn, method: BANK_TRANSFER|CASH|CARD|OTHER, reference, note}` | `purchase_order:approve` — `OVERPAYMENT` 422; trả đủ + nhận đủ → COMPLETED |
 | GET | `/api/v1/procurement/dashboard` | `purchase_order:read` hoặc `purchase_request:read` — đề nghị chờ duyệt, đơn theo trạng thái, công nợ theo tiền tệ, top NCC 12 tháng, đơn gần đây |
+
+
+# Tự fulfill đơn cửa hàng (2026-12-02)
+
+## Fulfillment board — `/api/v1/fulfillment`
+| Method | Path | Quyền / ghi chú |
+|---|---|---|
+| GET | `/board?stage&assigneeId&unassigned&overdue&flagged&storeId&q&page&size&sort=dueAt\|stageChangedAt` | `fulfillment:read` — mặc định các công đoạn đang mở, hạn gửi sớm nhất trước; mỗi thẻ có địa chỉ giao, ghi chú, dòng hàng + cá nhân hóa, người phụ trách, cờ |
+| GET | `/counts` | `fulfillment:read` — số đơn theo công đoạn, trễ hạn, cần chú ý |
+| GET | `/print?orderIds=a,b,…` | `fulfillment:read` — tối đa 200, giữ thứ tự yêu cầu (phiếu sản xuất / đóng gói) |
+| PUT | `/orders/{orderId}` `{stage, assigneeUserId, internalNote, version}` | `fulfillment:update` — `INVALID_STAGE` (SHIPPED chỉ qua ghi nhận gửi hàng), `STAGE_CLOSED`, `INVALID_ASSIGNEE`, `CONCURRENT_MODIFICATION` |
+| POST | `/orders/{orderId}/acknowledge` | `fulfillment:update` — xóa cờ "sửa / hủy sau khi đã bắt đầu" |
+| POST | `/bulk` `{orderIds, stage?, assign, assigneeUserId?}` | `fulfillment:update` — tất cả hoặc không, ≤ 200 đơn |
+
+## Gửi hàng (bổ sung) — `/api/v1/orders/{id}/fulfillment`
+| Method | Path | Quyền / ghi chú |
+|---|---|---|
+| POST | `/ship` `{warehouseId?, requestId, trackingCompany, trackingNumber, trackingUrl, notifyCustomer, lines?}` | không có `warehouseId`: `fulfillment:update`, không trừ kho, cho phép dòng chưa liên kết sản phẩm ERP; có: như Phase 4. Đơn cửa hàng → `storeStatus` PENDING và job FULFILL |
+| POST | `/{fulfillmentId}/retry-store` | `fulfillment:update` — chỉ khi `storeStatus` = FAILED (`NOT_RETRYABLE`) |
+
+Đơn (`GET /api/v1/orders/{id}`) bổ sung `note`, `shipping {name, company, phone, address1, address2, city, province, zip, country, countryCode}`, `shippingMethod`, `items[].attributes [{key, value}]`, `work {stage, dueAt, assigneeUserId, flag}`. Kết nối cửa hàng (`GET /stores/{id}/connection`) bổ sung `missingScopes`. Cửa hàng bổ sung `handlingDays` (0–60).

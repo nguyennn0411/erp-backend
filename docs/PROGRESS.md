@@ -125,4 +125,15 @@ Xem [API.md](API.md) mục Phase 2.
 - Thanh toán NCC chỉ là theo dõi, chưa phải bút toán kế toán (Phase 5 Finance). Chưa quản lý lô / hạn dùng / serial, vị trí kệ.
 - Bản dịch tiếng Anh cho Phase 4 chưa có (fallback tiếng Việt).
 
+## Bổ sung — Tự fulfill đơn Shopify ✅ (2026-12-02)
+
+Mô hình của cửa hàng: tự sản xuất (thêu tên theo yêu cầu), đóng gói và gửi hàng. Đã thêm:
+
+1. **Thông tin để làm và gửi hàng** (đồng bộ từ Shopify): **nội dung cá nhân hóa** của từng dòng hàng (`customAttributes`, bỏ thuộc tính ẩn bắt đầu bằng `_`), **địa chỉ giao**, tên / SĐT người nhận, phương thức vận chuyển, **ghi chú của khách**. Địa chỉ / tên / SĐT là *dữ liệu khách hàng được bảo vệ*: nếu app chưa được cấp, Shopify trả `null` + lỗi trường → ERP vẫn đồng bộ phần còn lại (không làm hỏng cả lần đồng bộ). `customers/redact`, `shop/redact` xóa cả địa chỉ, ghi chú và nội dung cá nhân hóa.
+2. **Bảng xử lý đơn** (`/fulfillment`): mỗi đơn có công đoạn **Mới → Đang sản xuất → Chờ gửi → Đã gửi** (+ Tạm giữ, Đã hủy), người phụ trách, **hạn gửi** = ngày đặt + số ngày xử lý của cửa hàng (mặc định 3, sửa trong cài đặt cửa hàng), lọc trễ hạn / của tôi / chưa giao / cần chú ý, chuyển công đoạn và giao việc hàng loạt, **in phiếu sản xuất và phiếu đóng gói** (mỗi đơn một trang). Khi khách **sửa** hoặc **hủy** đơn trên Shopify sau khi đã bắt đầu làm → đơn được gắn cờ "Cần chú ý" (bấm "Đã xem" để xóa cờ); đơn được fulfill thẳng trong Shopify admin → tự chuyển "Đã gửi". Vai trò mới **Nhân viên xử lý đơn** (FULFILLMENT_STAFF); quyền `fulfillment:read/update/manage`.
+3. **Gửi hàng & cập nhật Shopify:** ghi nhận gửi hàng **không trừ kho** (hàng làm theo đơn) hoặc trừ kho (Phase 4), nhập đơn vị vận chuyển, mã vận đơn, link tra cứu, chọn Shopify có email báo khách hay không → job nền FULFILL gọi `fulfillmentCreate` trên fulfillment order của đơn. Chống fulfill trùng: phân bổ theo `remainingQuantity` còn mở trên Shopify; gửi lại cùng `requestId` không tạo lần giao mới. Thiếu quyền (ACCESS_DENIED) → lần giao báo "Cập nhật Shopify lỗi", không retry vô ích; cấp quyền xong bấm "Gửi lại lên Shopify".
+4. **Địa chỉ public cố định:** dịch vụ `tunnel` (Cloudflare named tunnel, profile `tunnel`) trong docker-compose, đọc `CLOUDFLARE_TUNNEL_TOKEN` từ `.env`. **BLOCKED — cần tài khoản Cloudflare + tên miền của chủ shop** để tạo tunnel và hostname (vd `erp.<tên-miền>`); sau đó cập nhật `ERP_SHOPIFY_REDIRECT_URI` / `ERP_SHOPIFY_WEBHOOK_BASE_URL` và URL trong app Shopify.
+
+**Việc chủ shop cần làm để chạy thật:** (a) trong Dev Dashboard, app "Company ERP" phải có thêm scope `read_merchant_managed_fulfillment_orders, write_merchant_managed_fulfillment_orders` (phát hành version mới); (b) trong ERP, trang cửa hàng hiện banner "Cấp quyền mới" → bấm và duyệt trên Shopify; (c) có địa chỉ public cố định (bước 4).
+
 ### Bước tiếp theo — Phase 5 (Finance & CRM)

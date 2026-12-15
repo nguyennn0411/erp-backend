@@ -165,7 +165,8 @@ public class ShopifySync {
     }
 
     /** Executes with a valid token; on a rejected token refreshes once (rotation) and retries. */
-    private JsonNode gql(ShopifyConnection c, String query, Map<String, Object> vars) {
+    /** GraphQL call with the connection's token, refreshing it once on AUTH. */
+    JsonNode gql(ShopifyConnection c, String query, Map<String, Object> vars) {
         String token = tokens.accessToken(c.getId(), false);
         try {
             return client.graphql(c.getShopDomain(), token, query, vars);

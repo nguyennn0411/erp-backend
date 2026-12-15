@@ -23,7 +23,7 @@ public class FulfillmentLine {
     @Column(name = "order_item_id", nullable = false, updatable = false)
     private UUID orderItemId;
 
-    @Column(name = "variant_id", nullable = false, updatable = false)
+    @Column(name = "variant_id", updatable = false)
     private UUID variantId;
 
     @Column(nullable = false, updatable = false)

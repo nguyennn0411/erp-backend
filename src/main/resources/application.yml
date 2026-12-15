@@ -105,7 +105,7 @@ erp:
   shopify:
     client-id: ${ERP_SHOPIFY_CLIENT_ID:}
     client-secret: ${ERP_SHOPIFY_CLIENT_SECRET:}
-    scopes: ${ERP_SHOPIFY_SCOPES:read_products,read_orders,read_customers}
+    scopes: ${ERP_SHOPIFY_SCOPES:read_products,read_orders,read_customers,read_merchant_managed_fulfillment_orders,write_merchant_managed_fulfillment_orders}
     api-version: ${ERP_SHOPIFY_API_VERSION:2026-10}
     redirect-uri: ${ERP_SHOPIFY_REDIRECT_URI:}
     webhook-base-url: ${ERP_SHOPIFY_WEBHOOK_BASE_URL:}

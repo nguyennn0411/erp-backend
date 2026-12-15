@@ -97,8 +97,10 @@ class InventoryController {
     record ShipLineRequest(@NotNull UUID orderItemId, @NotNull @Min(0) Integer quantity) {
     }
 
-    record ShipRequest(@NotNull UUID warehouseId, @Size(max = 100) String requestId, @Size(max = 100) String trackingCompany,
-            @Size(max = 100) String trackingNumber, List<@Valid ShipLineRequest> lines) {
+    /** warehouseId null = ship without stock (made-to-order). */
+    record ShipRequest(UUID warehouseId, @Size(max = 100) String requestId, @Size(max = 100) String trackingCompany,
+            @Size(max = 100) String trackingNumber, @Size(max = 500) @Pattern(regexp = "https?://.+") String trackingUrl, Boolean notifyCustomer,
+            List<@Valid ShipLineRequest> lines) {
     }
 
     private final WarehouseService warehouses;
@@ -239,9 +241,14 @@ class InventoryController {
         return fulfillment.release(id);
     }
 
+    @PostMapping("/orders/{id}/fulfillment/{fulfillmentId}/retry-store")
+    OrderFulfillment retryStore(@PathVariable UUID id, @PathVariable UUID fulfillmentId) {
+        return fulfillment.retryStorePush(id, fulfillmentId);
+    }
+
     @PostMapping("/orders/{id}/fulfillment/ship")
     OrderFulfillment ship(@PathVariable UUID id, @Valid @RequestBody ShipRequest r) {
-        return fulfillment.ship(id, new ShipCommand(r.warehouseId(), r.requestId(), r.trackingCompany(), r.trackingNumber(),
-                r.lines() == null ? null : r.lines().stream().map(l -> new ShipLine(l.orderItemId(), l.quantity())).toList()));
+        return fulfillment.ship(id, new ShipCommand(r.warehouseId(), r.requestId(), r.trackingCompany(), r.trackingNumber(), r.trackingUrl(),
+                r.notifyCustomer() == null || r.notifyCustomer(), r.lines() == null ? null : r.lines().stream().map(l -> new ShipLine(l.orderItemId(), l.quantity())).toList()));
     }
 }

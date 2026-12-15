@@ -11,4 +11,6 @@ import com.company.erp.modules.inventory.domain.FulfillmentLine;
 public interface FulfillmentLineRepository extends JpaRepository<FulfillmentLine, UUID> {
 
     List<FulfillmentLine> findByFulfillmentIdIn(Collection<UUID> fulfillmentIds);
+
+    List<FulfillmentLine> findByFulfillmentId(UUID fulfillmentId);
 }

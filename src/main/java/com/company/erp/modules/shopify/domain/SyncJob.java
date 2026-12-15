@@ -18,7 +18,8 @@ import com.company.erp.shared.persistence.BaseEntity;
 @Table(name = "sync_jobs")
 public class SyncJob extends BaseEntity {
 
-    public enum Type { FULL_SYNC, INCREMENTAL_SYNC, REGISTER_WEBHOOKS, WEBHOOK }
+    /** FULFILL: push a recorded shipment ({@code referenceId} = fulfillment id) to the store. */
+    public enum Type { FULL_SYNC, INCREMENTAL_SYNC, REGISTER_WEBHOOKS, WEBHOOK, FULFILL }
 
     public enum Status { QUEUED, RUNNING, SUCCEEDED, FAILED, CANCELLED }
 
@@ -44,6 +45,9 @@ public class SyncJob extends BaseEntity {
 
     @Column(name = "webhook_event_id")
     private UUID webhookEventId;
+
+    @Column(name = "reference_id", updatable = false)
+    private UUID referenceId;
 
     @Column(nullable = false)
     private int attempts;
@@ -132,6 +136,12 @@ public class SyncJob extends BaseEntity {
     public Status getStatus() { return status; }
     public Trigger getTrigger() { return trigger; }
     public UUID getWebhookEventId() { return webhookEventId; }
+    public UUID getReferenceId() { return referenceId; }
+
+    public SyncJob withReference(UUID referenceId) {
+        this.referenceId = referenceId;
+        return this;
+    }
     public int getAttempts() { return attempts; }
     public int getMaxAttempts() { return maxAttempts; }
     public Instant getRunAfter() { return runAfter; }

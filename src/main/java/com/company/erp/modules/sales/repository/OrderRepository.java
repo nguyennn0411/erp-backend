@@ -61,12 +61,26 @@ public interface OrderRepository extends JpaRepository<SalesOrder, UUID> {
     List<StoreStats> stats(@Param("companyId") UUID companyId, @Param("from") Instant from, @Param("to") Instant to);
 
     @Modifying
-    @Query("update SalesOrder o set o.email = null where o.companyId = :companyId and o.storeId = :storeId and o.customerId = :customerId")
+    @Query("""
+            update SalesOrder o set o.email = null, o.shippingName = null, o.shippingPhone = null, o.shippingAddress = null, o.note = null
+            where o.companyId = :companyId and o.storeId = :storeId and o.customerId = :customerId""")
     int redactEmails(@Param("companyId") UUID companyId, @Param("storeId") UUID storeId, @Param("customerId") UUID customerId);
 
     @Modifying
-    @Query("update SalesOrder o set o.email = null where o.companyId = :companyId and o.storeId = :storeId")
+    @Query("""
+            update SalesOrder o set o.email = null, o.shippingName = null, o.shippingPhone = null, o.shippingAddress = null, o.note = null
+            where o.companyId = :companyId and o.storeId = :storeId""")
     int redactStoreEmails(@Param("companyId") UUID companyId, @Param("storeId") UUID storeId);
 
+    /** Line properties can hold names (personalisation): cleared together with the order's personal data. */
+    @Modifying
+    @Query(value = """
+            UPDATE order_items SET custom_attributes = '[]' WHERE order_id IN (SELECT id FROM orders
+             WHERE company_id = :companyId AND store_id = :storeId AND (CAST(:customerId AS uuid) IS NULL OR customer_id = :customerId))
+            """, nativeQuery = true)
+    int redactItemAttributes(@Param("companyId") UUID companyId, @Param("storeId") UUID storeId, @Param("customerId") UUID customerId);
+
     long countByStoreId(UUID storeId);
+
+    List<SalesOrder> findByCompanyIdAndIdIn(UUID companyId, java.util.Collection<UUID> ids);
 }

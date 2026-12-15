@@ -1,22 +1,29 @@
 package com.company.erp.modules.inventory.application;
 
+import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.company.erp.modules.inventory.ShipmentDirectory;
+import com.company.erp.modules.inventory.ShipmentRecordedEvent;
 import com.company.erp.modules.inventory.domain.Fulfillment;
 import com.company.erp.modules.inventory.domain.FulfillmentLine;
 import com.company.erp.modules.inventory.domain.StockDocument;
+import com.company.erp.modules.inventory.domain.StockDocumentLine;
 import com.company.erp.modules.inventory.domain.StockMovement;
 import com.company.erp.modules.inventory.domain.StockReservation;
 import com.company.erp.modules.inventory.domain.Warehouse;
@@ -26,31 +33,33 @@ import com.company.erp.modules.inventory.repository.StockDocumentLineRepository;
 import com.company.erp.modules.inventory.repository.StockDocumentRepository;
 import com.company.erp.modules.inventory.repository.StockReservationRepository;
 import com.company.erp.modules.inventory.repository.WarehouseRepository;
-import com.company.erp.modules.inventory.domain.StockDocumentLine;
 import com.company.erp.modules.sales.OrderCancelledEvent;
 import com.company.erp.modules.sales.OrderLookup;
 import com.company.erp.modules.sales.OrderLookup.OrderSnapshot;
+import com.company.erp.modules.sales.OrderWorkflow;
 import com.company.erp.shared.auditing.AuditPublisher;
 import com.company.erp.shared.exceptions.ErpException;
+import com.company.erp.shared.persistence.DocumentNumbers;
 import com.company.erp.shared.security.AccessControl;
 import com.company.erp.shared.security.CurrentUser;
 import com.company.erp.shared.security.ScopeType;
 
 /**
- * ERP-side fulfillment of sales orders: hold stock for an order (reservations), ship it from a warehouse
- * (SALE movements, consuming the reservation), release holds when the order is cancelled. Units already
- * shipped per order line are the sum of fulfillment lines, so an order line can never ship more than its
- * current quantity.
+ * ERP-side fulfillment of store orders: hold stock (reservations), ship from a warehouse (SALE movements consuming the hold)
+ * or — for made-to-order goods not kept in stock — record the shipment without touching stock. Units already shipped per
+ * order line are the sum of shipment lines, so a line never ships more than its current quantity. Every shipment of a store
+ * order is pushed to the store (tracking, customer notification) by the store integration via {@link ShipmentRecordedEvent}.
  */
 @Service
-public class FulfillmentService {
+public class FulfillmentService implements ShipmentDirectory {
 
     public record LineStatus(UUID orderItemId, UUID variantId, String title, String sku, int quantity, int fulfilled, int reserved,
             UUID reservedWarehouseId, int remaining) {
     }
 
     public record FulfillmentView(UUID id, String number, UUID warehouseId, String warehouseCode, UUID documentId,
-            String trackingCompany, String trackingNumber, Instant createdAt, List<FulfillmentLineView> lines) {
+            String trackingCompany, String trackingNumber, String trackingUrl, String storeStatus, String storeError, Instant createdAt,
+            List<FulfillmentLineView> lines) {
     }
 
     public record FulfillmentLineView(UUID orderItemId, int quantity) {
@@ -63,10 +72,17 @@ public class FulfillmentService {
     public record ShipLine(UUID orderItemId, int quantity) {
     }
 
-    public record ShipCommand(UUID warehouseId, String requestId, String trackingCompany, String trackingNumber, List<ShipLine> lines) {
+    /** {@code warehouseId} null = ship without stock (made-to-order); {@code notifyCustomer}: let the store e-mail the buyer. */
+    public record ShipCommand(UUID warehouseId, String requestId, String trackingCompany, String trackingNumber, String trackingUrl,
+            boolean notifyCustomer, List<ShipLine> lines) {
+
+        public ShipCommand(UUID warehouseId, String requestId, String trackingCompany, String trackingNumber, List<ShipLine> lines) {
+            this(warehouseId, requestId, trackingCompany, trackingNumber, null, true, lines);
+        }
     }
 
     private final OrderLookup orders;
+    private final OrderWorkflow workflow;
     private final WarehouseService warehouseService;
     private final WarehouseRepository warehouses;
     private final InventoryService inventory;
@@ -76,15 +92,18 @@ public class FulfillmentService {
     private final FulfillmentLineRepository fulfillmentLines;
     private final StockDocumentRepository documents;
     private final StockDocumentLineRepository documentLines;
-    private final java.time.Clock clock;
+    private final DocumentNumbers numbers;
+    private final ApplicationEventPublisher events;
+    private final Clock clock;
     private final AccessControl access;
     private final AuditPublisher audit;
 
-    public FulfillmentService(OrderLookup orders, WarehouseService warehouseService, WarehouseRepository warehouses,
+    public FulfillmentService(OrderLookup orders, OrderWorkflow workflow, WarehouseService warehouseService, WarehouseRepository warehouses,
             InventoryService inventory, StockLedger ledger, StockReservationRepository reservations, FulfillmentRepository fulfillments,
             FulfillmentLineRepository fulfillmentLines, StockDocumentRepository documents, StockDocumentLineRepository documentLines,
-            java.time.Clock clock, AccessControl access, AuditPublisher audit) {
+            DocumentNumbers numbers, ApplicationEventPublisher events, Clock clock, AccessControl access, AuditPublisher audit) {
         this.orders = orders;
+        this.workflow = workflow;
         this.warehouseService = warehouseService;
         this.warehouses = warehouses;
         this.inventory = inventory;
@@ -94,6 +113,8 @@ public class FulfillmentService {
         this.fulfillmentLines = fulfillmentLines;
         this.documents = documents;
         this.documentLines = documentLines;
+        this.numbers = numbers;
+        this.events = events;
         this.clock = clock;
         this.access = access;
         this.audit = audit;
@@ -101,7 +122,7 @@ public class FulfillmentService {
 
     @Transactional(readOnly = true)
     public OrderFulfillment status(UUID orderId) {
-        if (!access.hasAnyScope("inventory:read")) access.require("order:read");
+        if (!access.hasAnyScope("inventory:read") && !access.has("fulfillment:read")) access.require("order:read");
         return view(order(orderId));
     }
 
@@ -146,14 +167,25 @@ public class FulfillmentService {
         return view(o);
     }
 
-    /** Ships units from one warehouse. Lines default to every remaining unit of the mapped order lines. */
+    /**
+     * Records a shipment. With a warehouse: needs inventory:create there, every line must be linked to an ERP variant and
+     * stock is issued (consuming that warehouse's hold). Without: needs fulfillment:update and stock is not touched.
+     * Lines default to every remaining unit. Idempotent on {@code requestId}.
+     */
     @Transactional
     public OrderFulfillment ship(UUID orderId, ShipCommand c) {
         OrderSnapshot o = order(orderId);
         requireOpen(o);
-        Warehouse wh = warehouseService.operable(c.warehouseId(), "inventory:create");
-        UUID companyId = wh.getCompanyId();
-        if (inventory.replay(companyId, c.requestId()).isPresent()) return view(o);
+        UUID companyId = access.requireCompanyId();
+        Warehouse wh = null;
+        if (c.warehouseId() != null) wh = warehouseService.operable(c.warehouseId(), "inventory:create");
+        else access.require("fulfillment:update");
+        if (c.requestId() != null && !c.requestId().isBlank()
+                && (fulfillments.findByCompanyIdAndRequestId(companyId, c.requestId().trim()).isPresent()
+                        || inventory.replay(companyId, c.requestId()).isPresent())) {
+            return view(o);
+        }
+        boolean stock = wh != null;
 
         Map<UUID, OrderLookup.Line> byItem = o.lines().stream().collect(Collectors.toMap(OrderLookup.Line::itemId, l -> l));
         Map<UUID, Integer> shipped = shipped(o.id());
@@ -161,7 +193,7 @@ public class FulfillmentService {
         if (c.lines() == null || c.lines().isEmpty()) {
             for (OrderLookup.Line l : o.lines()) {
                 int remaining = l.currentQuantity() - shipped.getOrDefault(l.itemId(), 0);
-                if (l.variantId() != null && remaining > 0) wanted.add(new ShipLine(l.itemId(), remaining));
+                if ((!stock || l.variantId() != null) && remaining > 0) wanted.add(new ShipLine(l.itemId(), remaining));
             }
         } else {
             Set<UUID> seen = new HashSet<>();
@@ -169,7 +201,7 @@ public class FulfillmentService {
                 if (!seen.add(s.orderItemId())) throw ErpException.badRequest("DUPLICATE_LINE", "Each order line may appear once");
                 OrderLookup.Line l = byItem.get(s.orderItemId());
                 if (l == null) throw ErpException.badRequest("INVALID_LINE", "The line does not belong to this order");
-                if (l.variantId() == null) {
+                if (stock && l.variantId() == null) {
                     throw ErpException.unprocessable("UNMAPPED_LINE", "Line '" + l.title() + "' is not linked to an ERP product variant");
                 }
                 if (s.quantity() <= 0) continue;
@@ -185,38 +217,69 @@ public class FulfillmentService {
 
         UUID actor = CurrentUser.id();
         UUID fulfillmentId = UUID.randomUUID();
-        StockDocument doc = inventory.newDocument(companyId, StockDocument.Type.ISSUE, wh, "Fulfillment of order " + o.name(),
-                StockDocument.ReferenceType.FULFILLMENT, fulfillmentId, c.requestId(), actor);
-        Fulfillment f = fulfillments.save(new Fulfillment(fulfillmentId, companyId, o.id(), wh.getId(),
-                doc.getNumber().replace("GIN", "FUL"), doc.getId(), c.trackingCompany(), c.trackingNumber(), actor));
+        StockDocument doc = stock ? inventory.newDocument(companyId, StockDocument.Type.ISSUE, wh, "Fulfillment of order " + o.name(),
+                StockDocument.ReferenceType.FULFILLMENT, fulfillmentId, c.requestId(), actor) : null;
+        Fulfillment f = new Fulfillment(fulfillmentId, companyId, o.id(), stock ? wh.getId() : null, numbers.next(companyId, "FUL"),
+                doc == null ? null : doc.getId(), c.trackingCompany(), c.trackingNumber(), stock ? null : c.requestId(), actor);
+        f.tracking(c.trackingUrl(), c.notifyCustomer());
+        if (o.externalId() != null) f.shopifyPending();
+        fulfillments.save(f);
+
         Map<UUID, StockReservation> holds = reservations.findByCompanyIdAndOrderIdAndStatus(companyId, o.id(),
                 StockReservation.Status.ACTIVE).stream().collect(Collectors.toMap(StockReservation::getOrderItemId, r -> r));
         Map<UUID, Integer> perVariant = new HashMap<>();
-        Map<UUID, java.math.BigDecimal> costs = new HashMap<>();
+        Map<UUID, BigDecimal> costs = new HashMap<>();
         int units = 0;
         for (ShipLine s : wanted) {
             OrderLookup.Line l = byItem.get(s.orderItemId());
-            StockReservation hold = holds.get(l.itemId());
-            int fromHold = 0;
-            if (hold != null && hold.getWarehouseId().equals(wh.getId())) {
-                fromHold = hold.consume(s.quantity());
-                reservations.save(hold);
+            if (stock) {
+                StockReservation hold = holds.get(l.itemId());
+                int fromHold = 0;
+                if (hold != null && hold.getWarehouseId().equals(wh.getId())) {
+                    fromHold = hold.consume(s.quantity());
+                    reservations.save(hold);
+                }
+                var r = ledger.outbound(wh, l.variantId(), s.quantity(), fromHold, StockMovement.Type.SALE, doc.getId(),
+                        "FUL:" + f.getId() + ":" + l.itemId(), actor);
+                perVariant.merge(l.variantId(), s.quantity(), Integer::sum);
+                if (r.unitCost() != null) costs.putIfAbsent(l.variantId(), r.unitCost());
             }
-            var r = ledger.outbound(wh, l.variantId(), s.quantity(), fromHold, StockMovement.Type.SALE, doc.getId(),
-                    "FUL:" + f.getId() + ":" + l.itemId(), actor);
             fulfillmentLines.save(new FulfillmentLine(companyId, f.getId(), l.itemId(), l.variantId(), s.quantity()));
-            perVariant.merge(l.variantId(), s.quantity(), Integer::sum);
-            if (r.unitCost() != null) costs.putIfAbsent(l.variantId(), r.unitCost());
             units += s.quantity();
         }
-        for (var e : perVariant.entrySet()) {
-            documentLines.save(new StockDocumentLine(companyId, doc.getId(), e.getKey(), e.getValue(), null,
-                    costs.get(e.getKey()), null));
+        if (stock) {
+            for (var e : perVariant.entrySet()) {
+                documentLines.save(new StockDocumentLine(companyId, doc.getId(), e.getKey(), e.getValue(), null, costs.get(e.getKey()), null));
+            }
+            doc.posted(actor, clock.instant());
+            documents.saveAndFlush(doc);
         }
-        doc.posted(actor, clock.instant());
-        documents.saveAndFlush(doc);
-        audit.record("fulfillment.shipped", "order", o.id(), "Shipped " + f.getNumber() + " for order " + o.name() + " from " + wh.getCode(),
-                Map.of("units", units, "lines", wanted.size()));
+        fulfillmentLines.flush();
+
+        Map<UUID, Integer> after = shipped(o.id());
+        boolean complete = o.lines().stream().allMatch(l -> after.getOrDefault(l.itemId(), 0) >= l.currentQuantity());
+        workflow.shipmentRecorded(companyId, o.id(), complete);
+        if (o.externalId() != null) events.publishEvent(new ShipmentRecordedEvent(companyId, f.getId(), o.id(), o.storeId()));
+        audit.record("fulfillment.shipped", "order", o.id(),
+                "Shipped " + f.getNumber() + " for order " + o.name() + (stock ? " from " + wh.getCode() : " (no stock)"),
+                Map.of("units", units, "lines", wanted.size(), "withStock", stock));
+        return view(o);
+    }
+
+    /** Pushes a shipment to the store again after a failure (e.g. once the app was granted the missing permission). */
+    @Transactional
+    public OrderFulfillment retryStorePush(UUID orderId, UUID fulfillmentId) {
+        access.require("fulfillment:update");
+        OrderSnapshot o = order(orderId);
+        Fulfillment f = fulfillments.findByIdAndCompanyId(fulfillmentId, access.requireCompanyId())
+                .filter(x -> x.getOrderId().equals(o.id())).orElseThrow(() -> ErpException.notFound("fulfillment"));
+        if (f.getShopifyStatus() != Fulfillment.ShopifyStatus.FAILED || o.externalId() == null) {
+            throw ErpException.unprocessable("NOT_RETRYABLE", "Only a shipment whose store update failed can be pushed again");
+        }
+        f.shopifyPending();
+        fulfillments.saveAndFlush(f);
+        events.publishEvent(new ShipmentRecordedEvent(f.getCompanyId(), f.getId(), o.id(), o.storeId()));
+        audit.record("fulfillment.store_push_retried", "order", o.id(), "Retried pushing " + f.getNumber() + " to the store", Map.of());
         return view(o);
     }
 
@@ -229,6 +292,45 @@ public class FulfillmentService {
             audit.recordFor(e.companyId(), "fulfillment.released", "order", e.orderId(),
                     "Released stock reservations of a cancelled order", Map.of("units", units));
         }
+    }
+
+    // ---------------------------------------------------------------- ShipmentDirectory (store integrations)
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<Shipment> find(UUID companyId, UUID fulfillmentId) {
+        return fulfillments.findByIdAndCompanyId(fulfillmentId, companyId).map(f -> new Shipment(f.getId(), f.getOrderId(), f.getNumber(),
+                f.getTrackingCompany(), f.getTrackingNumber(), f.getTrackingUrl(), f.isNotifyCustomer(),
+                fulfillmentLines.findByFulfillmentId(f.getId()).stream().map(l -> new Line(l.getOrderItemId(), l.getQuantity())).toList()));
+    }
+
+    @Override
+    @Transactional
+    public void markStoreSynced(UUID companyId, UUID fulfillmentId, String externalFulfillmentId) {
+        fulfillments.findByIdAndCompanyId(fulfillmentId, companyId).ifPresent(f -> {
+            f.shopifySynced(externalFulfillmentId);
+            fulfillments.save(f);
+            audit.recordFor(companyId, "fulfillment.store_synced", "order", f.getOrderId(), "Shipment " + f.getNumber() + " sent to the store",
+                    Map.of());
+        });
+    }
+
+    @Override
+    @Transactional
+    public void markStoreFailed(UUID companyId, UUID fulfillmentId, String error) {
+        fulfillments.findByIdAndCompanyId(fulfillmentId, companyId).ifPresent(f -> {
+            f.shopifyFailed(error);
+            fulfillments.save(f);
+        });
+    }
+
+    @Override
+    @Transactional
+    public void markStoreNotApplicable(UUID companyId, UUID fulfillmentId) {
+        fulfillments.findByIdAndCompanyId(fulfillmentId, companyId).ifPresent(f -> {
+            f.shopifyNotApplicable();
+            fulfillments.save(f);
+        });
     }
 
     // ----------------------------------------------------------------
@@ -281,18 +383,18 @@ public class FulfillmentService {
             fulfillmentLines.findByFulfillmentIdIn(fs.stream().map(Fulfillment::getId).toList()).forEach(l -> fLines
                     .computeIfAbsent(l.getFulfillmentId(), k -> new ArrayList<>()).add(new FulfillmentLineView(l.getOrderItemId(), l.getQuantity())));
         }
-        Map<UUID, Warehouse> whs = warehouses.findByCompanyIdAndIdIn(companyId,
-                fs.stream().map(Fulfillment::getWarehouseId).collect(Collectors.toSet())).stream()
-                .collect(Collectors.toMap(Warehouse::getId, w -> w));
+        Set<UUID> whIds = fs.stream().map(Fulfillment::getWarehouseId).filter(x -> x != null).collect(Collectors.toSet());
+        Map<UUID, Warehouse> whs = whIds.isEmpty() ? Map.of()
+                : warehouses.findByCompanyIdAndIdIn(companyId, whIds).stream().collect(Collectors.toMap(Warehouse::getId, w -> w));
         List<FulfillmentView> views = fs.stream().map(f -> new FulfillmentView(f.getId(), f.getNumber(), f.getWarehouseId(),
-                whs.containsKey(f.getWarehouseId()) ? whs.get(f.getWarehouseId()).getCode() : null, f.getDocumentId(), f.getTrackingCompany(),
-                f.getTrackingNumber(), f.getCreatedAt(), fLines.getOrDefault(f.getId(), List.of()))).toList();
+                f.getWarehouseId() != null && whs.containsKey(f.getWarehouseId()) ? whs.get(f.getWarehouseId()).getCode() : null,
+                f.getDocumentId(), f.getTrackingCompany(), f.getTrackingNumber(), f.getTrackingUrl(), f.getShopifyStatus().name(),
+                f.getShopifyError(), f.getCreatedAt(), fLines.getOrDefault(f.getId(), List.of()))).toList();
         int total = lines.stream().mapToInt(LineStatus::quantity).sum();
         int done = lines.stream().mapToInt(l -> Math.min(l.fulfilled(), l.quantity())).sum();
         String status = o.cancelledAt() != null ? "CANCELLED" : total > 0 && done >= total ? "FULFILLED" : done > 0 ? "PARTIAL"
                 : holds.isEmpty() ? "OPEN" : "RESERVED";
-        boolean canOperate = access.hasAnyScope("inventory:create");
+        boolean canOperate = access.hasAnyScope("inventory:create") || access.has("fulfillment:update");
         return new OrderFulfillment(o.id(), o.name(), o.cancelledAt() != null, status, lines, views, canOperate);
     }
-
 }

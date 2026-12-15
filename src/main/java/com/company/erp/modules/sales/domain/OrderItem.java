@@ -8,6 +8,8 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
+import org.hibernate.annotations.ColumnTransformer;
+
 @Entity
 @Table(name = "order_items")
 public class OrderItem {
@@ -48,6 +50,11 @@ public class OrderItem {
     @Column(name = "variant_id")
     private UUID variantId;
 
+    /** JSON array of {key, value} (personalisation). */
+    @Column(name = "custom_attributes", nullable = false, columnDefinition = "jsonb")
+    @ColumnTransformer(write = "?::jsonb")
+    private String customAttributes = "[]";
+
     protected OrderItem() {
     }
 
@@ -69,6 +76,12 @@ public class OrderItem {
         this.variantId = variantId;
     }
 
+    public void attributes(String json) {
+        this.customAttributes = json == null ? "[]" : json;
+    }
+
+    public String getCustomAttributes() { return customAttributes; }
+    public String getExternalVariantId() { return externalVariantId; }
     public UUID getId() { return id; }
     public UUID getOrderId() { return orderId; }
     public String getExternalId() { return externalId; }

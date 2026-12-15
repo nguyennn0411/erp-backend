@@ -55,6 +55,10 @@ public class Store extends BaseEntity {
     @Column(name = "sync_interval_minutes", nullable = false)
     private int syncIntervalMinutes = 15;
 
+    /** Target days from order to shipment (due date on the fulfillment board). */
+    @Column(name = "handling_days", nullable = false)
+    private int handlingDays = 3;
+
     @Column(name = "last_synced_at")
     private Instant lastSyncedAt;
 
@@ -76,6 +80,10 @@ public class Store extends BaseEntity {
         if (status != null) this.status = status;
         this.syncEnabled = syncEnabled;
         this.syncIntervalMinutes = syncIntervalMinutes;
+    }
+
+    public void setHandlingDays(int handlingDays) {
+        this.handlingDays = handlingDays;
     }
 
     public void connected(String shopDomain, String currency, String timezone) {
@@ -112,6 +120,7 @@ public class Store extends BaseEntity {
     public String getTimezone() { return timezone; }
     public boolean isSyncEnabled() { return syncEnabled; }
     public int getSyncIntervalMinutes() { return syncIntervalMinutes; }
+    public int getHandlingDays() { return handlingDays; }
     public Instant getLastSyncedAt() { return lastSyncedAt; }
     public String getLastError() { return lastError; }
 }

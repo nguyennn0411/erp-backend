@@ -34,11 +34,11 @@ public class StoreService implements StoreDirectory, ScopeTargetValidator {
 
     public record StoreView(UUID id, String code, String name, String platform, String shopDomain, String status,
             String connectionStatus, String currency, String timezone, boolean syncEnabled, int syncIntervalMinutes,
-            Instant lastSyncedAt, String lastError, boolean canManage, long version, Instant createdAt) {
+            Instant lastSyncedAt, String lastError, int handlingDays, boolean canManage, long version, Instant createdAt) {
     }
 
     public record StoreCommand(String code, String name, Store.Status status, boolean syncEnabled, int syncIntervalMinutes,
-            Long version) {
+            int handlingDays, Long version) {
     }
 
     private final StoreRepository stores;
@@ -77,6 +77,7 @@ public class StoreService implements StoreDirectory, ScopeTargetValidator {
         }
         Store s = new Store(companyId, cmd.code(), cmd.name());
         s.configure(cmd.code(), cmd.name(), cmd.status(), cmd.syncEnabled(), cmd.syncIntervalMinutes());
+        s.setHandlingDays(cmd.handlingDays());
         stores.save(s);
         audit.record("store.created", "store", s.getId(), "Created store " + s.getName(), Map.of("code", s.getCode()));
         return view(s);
@@ -93,6 +94,7 @@ public class StoreService implements StoreDirectory, ScopeTargetValidator {
             throw ErpException.conflict("STORE_CODE_TAKEN", "Store code already exists in this company");
         }
         s.configure(cmd.code(), cmd.name(), cmd.status(), cmd.syncEnabled(), cmd.syncIntervalMinutes());
+        s.setHandlingDays(cmd.handlingDays());
         stores.saveAndFlush(s);
         audit.record("store.updated", "store", s.getId(), "Updated store " + s.getName(),
                 Map.of("syncEnabled", s.isSyncEnabled(), "syncIntervalMinutes", s.getSyncIntervalMinutes()));
@@ -211,12 +213,12 @@ public class StoreService implements StoreDirectory, ScopeTargetValidator {
         boolean manage = access.has("store:manage", ScopeType.STORE, s.getId());
         return new StoreView(s.getId(), s.getCode(), s.getName(), s.getPlatform(), s.getShopDomain(), s.getStatus().name(),
                 s.getConnectionStatus().name(), s.getCurrency(), s.getTimezone(), s.isSyncEnabled(), s.getSyncIntervalMinutes(),
-                s.getLastSyncedAt(), s.getLastError(), manage, s.getVersion() == null ? 0 : s.getVersion(), s.getCreatedAt());
+                s.getLastSyncedAt(), s.getLastError(), s.getHandlingDays(), manage, s.getVersion() == null ? 0 : s.getVersion(), s.getCreatedAt());
     }
 
     static StoreInfo info(Store s) {
         return new StoreInfo(s.getId(), s.getCompanyId(), s.getCode(), s.getName(), s.getShopDomain(), s.getStatus().name(),
                 s.getConnectionStatus().name(), s.getCurrency(), s.getTimezone(), s.isSyncEnabled(), s.getSyncIntervalMinutes(),
-                s.getLastSyncedAt());
+                s.getLastSyncedAt(), s.getHandlingDays());
     }
 }

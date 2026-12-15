@@ -29,6 +29,7 @@ _Cập nhật: Phase 3. Schema do Flyway sở hữu (`src/main/resources/db/migr
 | V16 | `V16__product_description_text.sql` | `products.description` → `text` (mô tả HTML Shopify vượt 10 000 ký tự) |
 | V17 | `V17__inventory_procurement.sql` | `document_sequences`, `product_categories`, `product_brands` (+ `products.category_id/brand_id`, `product_variants.unit`), `warehouses`, `inventory_balances`, `stock_documents`, `stock_document_lines`, `stock_movements` (+ trigger chặn UPDATE), `stock_reservations`, `fulfillments`, `fulfillment_lines`, `suppliers`, `supplier_products`, `purchase_requests`, `purchase_request_lines`, `purchase_orders`, `purchase_order_lines`, `purchase_receipts`, `purchase_payments`, `supplier_reviews` |
 | V18 | `V18__inventory_procurement_permissions.sql` | 25 quyền Phase 4 + gán vai trò hệ thống, vai trò mới PURCHASER cho công ty hiện có |
+| V19 | `V19__order_fulfillment.sql` | `orders.note/shipping_name/shipping_phone/shipping_address (jsonb)/shipping_method`, `order_items.custom_attributes (jsonb)`, `stores.handling_days`, bảng `order_work`, `fulfillments` (kho / chứng từ có thể null, `tracking_url`, `notify_customer`, `shopify_status`, `shopify_fulfillment_id`, `request_id` unique/công ty), `sync_jobs.reference_id` + loại FULFILL, 3 quyền `fulfillment:*`, vai trò FULFILLMENT_STAFF |
 
 ## Bảng
 
@@ -113,13 +114,17 @@ Từ V5, mọi bảng theo công ty có `UNIQUE (company_id, id)` và bảng con
 - **purchase_requests** — số unique, người đề nghị, phòng ban (SET NULL), kho nhận, trạng thái DRAFT→SUBMITTED→APPROVED/REJECTED→ORDERED, CANCELLED; người duyệt, thời điểm, ý kiến; liên kết đơn mua. **purchase_request_lines**.
 - **purchase_orders** — số unique, NCC, kho, tiền tệ, trạng thái + trạng thái thanh toán, `total`/`paid_amount numeric(19,2)` với CHECK `0 ≤ paid ≤ total`; **unique một phần**: 1 đơn mua chưa hủy / đề nghị. **purchase_order_lines** — unique (đơn, biến thể), CHECK `received ≤ quantity`, `line_total` làm tròn 2 chữ số. **purchase_receipts** — chứng từ kho, tỷ giá `numeric(19,8)`, `request_id` unique/công ty. **purchase_payments** — số tiền > 0, ngày, hình thức.
 
+### order fulfillment (V19)
+- **order_work** — 1 dòng / đơn (unique `order_id`, CASCADE theo đơn): công đoạn NEW / IN_PRODUCTION / READY_TO_SHIP / SHIPPED / ON_HOLD / CANCELLED, người phụ trách (SET NULL), `due_at`, cờ CANCELLED_AFTER_START / CHANGED_AFTER_START, ghi chú nội bộ, `items_signature` (SHA-256 của dòng hàng + số lượng + cá nhân hóa để phát hiện đơn bị sửa). Migration tạo sẵn cho đơn hiện có (hủy → CANCELLED, FULFILLED → SHIPPED, còn lại NEW).
+- Địa chỉ giao, tên, SĐT, ghi chú và `custom_attributes` là dữ liệu cá nhân: bị xóa khi `customers/redact` / `shop/redact`.
+
 ## Dữ liệu bootstrap
-- 21 quyền Phase 1 (V3) + 45 quyền Phase 2 (V13) + 19 quyền Phase 3 (V15) + 25 quyền Phase 4 (V18) = 110.
+- 21 quyền Phase 1 (V3) + 45 quyền Phase 2 (V13) + 19 quyền Phase 3 (V15) + 25 quyền Phase 4 (V18) + 3 quyền xử lý đơn (V19) = 113.
 - Super Admin đầu tiên tạo lúc khởi động từ `ERP_BOOTSTRAP_ADMIN_EMAIL/PASSWORD` nếu chưa có Super Admin (không có mật khẩu trong migration), buộc đổi mật khẩu.
-- Khi tạo công ty: 13 vai trò hệ thống (thêm PURCHASER từ Phase 4) + membership Owner (cùng transaction).
+- Khi tạo công ty: 14 vai trò hệ thống (thêm PURCHASER, FULFILLMENT_STAFF) + membership Owner (cùng transaction).
 
 ## Kiểm thử migration
-`MigrationIT` (Testcontainers PostgreSQL 18 sạch): tất cả migration V1–V18 SUCCESS, không pending, catalog 110 quyền, audit append-only, trigger cô lập tenant, CHECK email lowercase. Hibernate `validate` khớp schema khi context khởi động.
+`MigrationIT` (Testcontainers PostgreSQL 18 sạch): tất cả migration V1–V19 SUCCESS, không pending, catalog 113 quyền, audit append-only, trigger cô lập tenant, CHECK email lowercase. Hibernate `validate` khớp schema khi context khởi động.
 
 ## Sao lưu
 `infrastructure/backup/backup.ps1` (`pg_dump -Fc`) và `restore.ps1`. Luôn sao lưu `ERP_ENCRYPTION_KEY` cùng bản dump.

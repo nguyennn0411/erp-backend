@@ -45,6 +45,14 @@ public final class FakeShopify {
         public final AtomicInteger graphqlCalls = new AtomicInteger();
         public final List<String> webhookTopics = Collections.synchronizedList(new ArrayList<>());
         public volatile boolean revoked;
+        /** Simulates an app without protected customer data approval: shippingAddress null + field error. */
+        public volatile boolean hideProtectedData;
+        /** Simulates missing fulfillment scopes: fulfillment queries / mutations return ACCESS_DENIED. */
+        public volatile boolean denyFulfillment;
+        /** Units fulfilled per line item GID (by fulfillmentCreate). */
+        public final Map<String, Integer> fulfilledByLine = Collections.synchronizedMap(new HashMap<>());
+        /** fulfillmentCreate inputs received. */
+        public final List<JsonNode> fulfillmentRequests = Collections.synchronizedList(new ArrayList<>());
 
         Shop(String domain) {
             this.domain = domain;
@@ -135,6 +143,32 @@ public final class FakeShopify {
         return o;
     }
 
+    /** Adds shipping data, a note and personalisation to an order fixture. */
+    public static Map<String, Object> shipTo(Map<String, Object> order, String name, String address1, String city, String country,
+            String note, Map<String, String> firstLineAttributes) {
+        Map<String, Object> a = new LinkedHashMap<>();
+        a.put("name", name);
+        a.put("company", null);
+        a.put("phone", "+1 555 0100");
+        a.put("address1", address1);
+        a.put("address2", null);
+        a.put("city", city);
+        a.put("province", "CA");
+        a.put("zip", "94016");
+        a.put("country", country);
+        a.put("countryCodeV2", "US");
+        order.put("shippingAddress", a);
+        order.put("note", note);
+        order.put("shippingLine", Map.of("title", "Standard"));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> lines = (List<Map<String, Object>>) ((Map<String, Object>) order.get("lineItems")).get("nodes");
+        List<Map<String, String>> attrs = new ArrayList<>();
+        firstLineAttributes.forEach((k, v) -> attrs.add(Map.of("key", k, "value", v)));
+        attrs.add(Map.of("key", "_hidden", "value", "internal"));
+        lines.get(0).put("customAttributes", attrs);
+        return order;
+    }
+
     public static Map<String, Object> line(long id, String title, String sku, int qty, String price, long variantId) {
         Map<String, Object> l = new LinkedHashMap<>();
         l.put("id", "gid://shopify/LineItem/" + id);
@@ -222,7 +256,17 @@ public final class FakeShopify {
             return;
         }
         Object data;
-        if (q.contains("shop {")) {
+        List<Object> errors = new ArrayList<>();
+        if ((q.contains("fulfillmentOrders(") || q.contains("fulfillmentCreate")) && shop.denyFulfillment) {
+            respond(ex, 200, "{\"data\":null,\"errors\":[{\"message\":\"Access denied for fulfillmentOrders field.\","
+                    + "\"extensions\":{\"code\":\"ACCESS_DENIED\"}}]}");
+            return;
+        }
+        if (q.contains("fulfillmentOrders(")) {
+            data = Map.of("order", fulfillmentOrders(shop, vars.path("id").asString()));
+        } else if (q.contains("fulfillmentCreate")) {
+            data = Map.of("fulfillmentCreate", fulfill(shop, vars.path("fulfillment")));
+        } else if (q.contains("shop {")) {
             data = Map.of("shop", Map.of("name", "Shop " + shop.domain, "currencyCode", "VND", "ianaTimezone", "Asia/Ho_Chi_Minh",
                     "myshopifyDomain", shop.domain));
         } else if (q.contains("webhookSubscriptionCreate")) {
@@ -238,19 +282,71 @@ public final class FakeShopify {
                 respond(ex, 500, "{}");
                 return;
             }
-            data = Map.of("orders", page(shop.orders, vars));
+            data = Map.of("orders", page(shop.hideProtectedData ? hidden(shop.orders, errors) : shop.orders, vars));
         } else if (q.contains("product(id")) {
             data = single("product", shop.products, vars);
         } else if (q.contains("order(id")) {
-            data = single("order", shop.orders, vars);
+            data = single("order", shop.hideProtectedData ? hidden(shop.orders, errors) : shop.orders, vars);
         } else if (q.contains("customer(id")) {
             data = single("customer", shop.customers, vars);
         } else {
             respond(ex, 200, "{\"errors\":[{\"message\":\"unknown query\"}]}");
             return;
         }
-        respond(ex, 200, JSON.writeValueAsString(Map.of("data", data, "extensions", Map.of("cost", Map.of("requestedQueryCost", 10,
-                "actualQueryCost", 5, "throttleStatus", Map.of("maximumAvailable", 2000, "currentlyAvailable", 1990, "restoreRate", 100))))));
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("data", data);
+        if (!errors.isEmpty()) res.put("errors", errors);
+        res.put("extensions", Map.of("cost", Map.of("requestedQueryCost", 10, "actualQueryCost", 5, "throttleStatus",
+                Map.of("maximumAvailable", 2000, "currentlyAvailable", 1990, "restoreRate", 100))));
+        respond(ex, 200, JSON.writeValueAsString(res));
+    }
+
+    /** Copies of the orders with protected fields hidden, one field error each (as Shopify does without approval). */
+    private static List<Map<String, Object>> hidden(List<Map<String, Object>> orders, List<Object> errors) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        synchronized (orders) {
+            for (int i = 0; i < orders.size(); i++) {
+                Map<String, Object> copy = new LinkedHashMap<>(orders.get(i));
+                copy.put("shippingAddress", null);
+                out.add(copy);
+                errors.add(Map.of("message", "This app is not approved to access the Customer object.", "path",
+                        List.of("orders", "nodes", i, "shippingAddress"), "extensions", Map.of("code", "ACCESS_DENIED")));
+            }
+        }
+        return out;
+    }
+
+    /** One OPEN fulfillment order per order; remaining = current quantity minus what was fulfilled. */
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> fulfillmentOrders(Shop shop, String orderId) {
+        Map<String, Object> order;
+        synchronized (shop.orders) {
+            order = shop.orders.stream().filter(o -> orderId.equals(o.get("id"))).findFirst().orElse(null);
+        }
+        if (order == null) return null;
+        List<Map<String, Object>> foLines = new ArrayList<>();
+        int open = 0;
+        for (Map<String, Object> li : (List<Map<String, Object>>) ((Map<String, Object>) order.get("lineItems")).get("nodes")) {
+            String id = (String) li.get("id");
+            int remaining = ((Integer) li.get("currentQuantity")) - shop.fulfilledByLine.getOrDefault(id, 0);
+            open += remaining;
+            foLines.add(Map.of("id", id.replace("LineItem", "FulfillmentOrderLineItem"), "remainingQuantity", remaining, "lineItem", Map.of("id", id)));
+        }
+        String fo = orderId.replace("Order", "FulfillmentOrder");
+        return Map.of("fulfillmentOrders", Map.of("nodes", List.of(Map.of("id", fo, "status", open > 0 ? "OPEN" : "CLOSED",
+                "lineItems", Map.of("nodes", foLines)))));
+    }
+
+    private static Map<String, Object> fulfill(Shop shop, JsonNode input) {
+        shop.fulfillmentRequests.add(input);
+        for (JsonNode byFo : input.path("lineItemsByFulfillmentOrder")) {
+            for (JsonNode li : byFo.path("fulfillmentOrderLineItems")) {
+                String line = li.path("id").asString().replace("FulfillmentOrderLineItem", "LineItem");
+                shop.fulfilledByLine.merge(line, li.path("quantity").asInt(), Integer::sum);
+            }
+        }
+        Map<String, Object> f = Map.of("id", "gid://shopify/Fulfillment/" + shop.fulfillmentRequests.size(), "status", "SUCCESS");
+        return Map.of("fulfillment", f, "userErrors", List.of());
     }
 
     /** Cursor pagination over a snapshot; cursor = next index. Honours the updated_at:>'…' filter. */

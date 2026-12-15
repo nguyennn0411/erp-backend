@@ -37,7 +37,7 @@ public class ShopifyClient {
     public record TokenResponse(String accessToken, String scope, Long expiresIn, String refreshToken, Long refreshTokenExpiresIn) {
     }
 
-    /** {@code code}: AUTH (token invalid/revoked), INVALID_REFRESH, THROTTLED, HTTP, GRAPHQL, NETWORK. */
+    /** {@code code}: AUTH (token invalid/revoked), INVALID_REFRESH, THROTTLED, HTTP, GRAPHQL, ACCESS_DENIED (missing scope), NETWORK. */
     public static class ShopifyApiException extends RuntimeException {
         private final String code;
         private final boolean retryable;
@@ -178,10 +178,41 @@ public class ShopifyClient {
                     pause(wait);
                     continue;
                 }
+                if (onlyProtectedDataDenied(errors) && body.path("data").isObject()) {
+                    // the app is not approved for some protected customer data: those fields are null, the rest is usable
+                    log.warn("Shopify {}: protected customer data not granted ({} field error(s)); continuing without it", shop, errors.size());
+                    return body.path("data");
+                }
+                if (anyAccessDenied(errors)) {
+                    throw new ShopifyApiException("ACCESS_DENIED", false, "Shopify denied access (missing app permission): "
+                            + errors.get(0).path("message").asString("access denied"));
+                }
                 throw new ShopifyApiException("GRAPHQL", false, "GraphQL error: " + errors.get(0).path("message").asString("unknown"));
             }
             return body.path("data");
         }
+    }
+
+    private static final java.util.Set<String> PROTECTED_FIELDS = java.util.Set.of("shippingAddress", "customer", "email", "phone",
+            "firstName", "lastName", "defaultEmailAddress", "defaultPhoneNumber", "name");
+
+    /** Every error points into a protected customer data field (null in the response). */
+    static boolean onlyProtectedDataDenied(JsonNode errors) {
+        for (JsonNode e : errors) {
+            boolean protectedPath = false;
+            for (JsonNode p : e.path("path")) {
+                if (p.isString() && PROTECTED_FIELDS.contains(p.asString())) protectedPath = true;
+            }
+            if (!protectedPath) return false;
+        }
+        return true;
+    }
+
+    static boolean anyAccessDenied(JsonNode errors) {
+        for (JsonNode e : errors) {
+            if ("ACCESS_DENIED".equals(e.path("extensions").path("code").asString(""))) return true;
+        }
+        return false;
     }
 
     /** Best effort: revokes the app's access for the shop (uninstalls the app). */

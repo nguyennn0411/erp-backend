@@ -10,6 +10,7 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.NestedExceptionUtils;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -24,6 +25,7 @@ import com.company.erp.modules.shopify.repository.ShopifyConnectionRepository;
 import com.company.erp.modules.shopify.repository.SyncJobRepository;
 import com.company.erp.modules.stores.StoreDirectory;
 import com.company.erp.shared.auditing.AuditPublisher;
+import com.company.erp.shared.security.CurrentUser;
 
 import tools.jackson.databind.json.JsonMapper;
 
@@ -48,10 +50,12 @@ public class SyncJobService {
     private final JsonMapper json;
     private final Clock clock;
     private final TransactionTemplate tx;
+    private final ObjectProvider<ShopifyFulfillmentPusher> pusher;
 
     public SyncJobService(SyncJobRepository jobs, ShopifyConnectionRepository connections, ShopifySync sync,
             WebhookProcessor webhooks, StoreDirectory stores, ShopifyProperties properties, AuditPublisher audit, JsonMapper json,
-            Clock clock, TransactionTemplate tx) {
+            Clock clock, TransactionTemplate tx, ObjectProvider<ShopifyFulfillmentPusher> pusher) {
+        this.pusher = pusher;
         this.jobs = jobs;
         this.connections = connections;
         this.sync = sync;
@@ -85,6 +89,13 @@ public class SyncJobService {
     public SyncJob enqueueInTransaction(UUID companyId, UUID storeId, SyncJob.Type type, SyncJob.Trigger trigger, UUID requestedBy) {
         return jobs.findPending(storeId, type).orElseGet(() -> jobs.save(new SyncJob(companyId, storeId, type, trigger, null,
                 requestedBy, properties.maxJobAttempts(), clock.instant())));
+    }
+
+    /** One FULFILL job per shipment, in the caller's transaction (enqueued atomically with the shipment). */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public SyncJob enqueueFulfillment(UUID companyId, UUID storeId, UUID fulfillmentId) {
+        return jobs.save(new SyncJob(companyId, storeId, SyncJob.Type.FULFILL, SyncJob.Trigger.MANUAL, null, CurrentUser.find()
+                .map(u -> u.id()).orElse(null), properties.maxJobAttempts(), clock.instant()).withReference(fulfillmentId));
     }
 
     /** Worker loop entry: claims and runs up to {@code limit} due jobs. Returns how many ran. */
@@ -150,6 +161,7 @@ public class SyncJobService {
                     yield sync.registerWebhooks(c.getId(), properties.webhookBaseUrl().replaceAll("/$", "") + "/api/v1/shopify/webhooks");
                 }
                 case WEBHOOK -> webhooks.process(job.getWebhookEventId());
+                case FULFILL -> pusher.getObject().push(job);
             };
             Map<String, Object> finalStats = stats;
             tx.executeWithoutResult(s -> {
@@ -169,7 +181,10 @@ public class SyncJobService {
                 willRetry[0] = j.failed(clock.instant(), message, retryable, retryAt, json.writeValueAsString(finalStats));
                 jobs.save(j);
             });
-            if (job.getType() != SyncJob.Type.WEBHOOK) {
+            if (job.getType() == SyncJob.Type.FULFILL && !willRetry[0]) {
+                pusher.getObject().failed(job, message);
+            }
+            if (job.getType() != SyncJob.Type.WEBHOOK && job.getType() != SyncJob.Type.FULFILL) {
                 boolean auth = e instanceof ShopifyApiException se && ("AUTH".equals(se.code()) || "INVALID_REFRESH".equals(se.code()));
                 stores.syncFinished(job.getCompanyId(), job.getStoreId(), clock.instant(), (auth ? "AUTH " : "") + message);
             }
