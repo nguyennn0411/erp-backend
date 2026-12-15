@@ -305,3 +305,18 @@ Mã lỗi chung: `INVALID_STATUS` 422 (sai thứ tự trạng thái), `CONCURREN
 | POST | `/{fulfillmentId}/retry-store` | `fulfillment:update` — chỉ khi `storeStatus` = FAILED (`NOT_RETRYABLE`) |
 
 Đơn (`GET /api/v1/orders/{id}`) bổ sung `note`, `shipping {name, company, phone, address1, address2, city, province, zip, country, countryCode}`, `shippingMethod`, `items[].attributes [{key, value}]`, `work {stage, dueAt, assigneeUserId, flag}`. Kết nối cửa hàng (`GET /stores/{id}/connection`) bổ sung `missingScopes`. Cửa hàng bổ sung `handlingDays` (0–60).
+
+# Quy trình vận hành — `/api/v1/workflow`
+| Method | Path | Quyền / ghi chú |
+|---|---|---|
+| GET · PUT | `/team` · `/team/{userId}` | `workflow:read` · `workflow:manage` |
+| GET · POST · PUT | `/products[/{id}]` | đọc · `workflow:manage` |
+| PUT | `/products/{id}/c2/{1–13}` `{status, note}` | `workflow:update` + trong đội; mục 9, 13 cần quyền duyệt |
+| POST | `/products/{id}/questions`, `/questions/{id}/answer` | trong đội |
+| POST | `/products/{id}/c2/submit` · `approve` · `reopen {reason}` | trong đội · người duyệt khác người gửi · người duyệt |
+| PUT | `/products/{id}/go-live` `{web, ads, evidence}` | người duyệt |
+| GET · POST · PUT | `/tasks[/{id}]` | đọc (`status, department, productId, personId, overdue, q`) · `workflow:manage` |
+| POST | `/tasks/{id}/start` · `submit` | người làm |
+| POST | `/tasks/{id}/block` · `unblock` · `cancel` | người làm hoặc `workflow:manage` · `workflow:manage` |
+| POST | `/tasks/{id}/qc` · `decision` · `receive` | người QC được giao · người duyệt · thành viên khác người làm |
+| GET | `/queue?all`, `/qc-logs` | `workflow:read` |

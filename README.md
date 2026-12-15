@@ -17,7 +17,7 @@ Dự án gồm **2 repository** đặt cạnh nhau trong cùng thư mục cha:
 ├─ erp-backend/    (repo này) Spring Boot API, hạ tầng triển khai, tài liệu
 │  ├─ src/         com.company.erp.shared + modules/{identity,company,access,audit,analytics,organization,
 │  │               employees,attendance,leave,payroll,kpi,projects,tasks,stores,shopify,products,customers,sales,
-│  │               inventory,procurement}
+│  │               inventory,procurement,workflow}
 │  ├─ infrastructure/  docker/Caddyfile, monitoring/prometheus.yml, backup/*.ps1
 │  ├─ scripts/     setup-env.ps1, dev-api.ps1
 │  ├─ docs/        PROGRESS, ARCHITECTURE, DATABASE, API, TEST_REPORT

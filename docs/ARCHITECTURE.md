@@ -123,3 +123,11 @@ Docker Compose (profiles `app`, `proxy`, `monitoring`, `storage`), Caddy HTTPS +
 - **Đẩy fulfillment:** `FulfillmentService.ship` ghi lần gửi, đặt `shopify_status = PENDING`, phát `ShipmentRecordedEvent` **đồng bộ trong transaction**; `ShopifyFulfillmentPusher` xếp job FULFILL (`reference_id` = lần gửi) cùng transaction → không mất lần gửi nào. Job: đọc `order.fulfillmentOrders` (OPEN / IN_PROGRESS), phân bổ số lượng theo `remainingQuantity` của từng dòng (không bao giờ vượt phần còn mở → job lặp / đơn đã fulfill tay không tạo trùng), gọi `fulfillmentCreate` (`trackingInfo`, `notifyCustomer`), ghi `shopify_fulfillment_id`. Thất bại cuối cùng → `shopify_status = FAILED` + lỗi; người dùng gửi lại sau khi cấp quyền.
 - **Scope:** mặc định thêm `read/write_merchant_managed_fulfillment_orders`; kết nối hiện `missingScopes` (write_x bao hàm read_x) để UI yêu cầu cấp lại quyền (OAuth lại cho cùng cửa hàng).
 - **Địa chỉ public cố định:** service `tunnel` (cloudflared, profile `tunnel`) chạy named tunnel bằng `CLOUDFLARE_TUNNEL_TOKEN`, hostname trỏ `http://web:3000` — không mở cổng ra Internet.
+
+## 13. Quy trình vận hành (module `workflow`)
+
+- Phụ thuộc một chiều: `workflow → products / access / company`; không dùng chung với module `tasks` (khác trạng thái và luật duyệt).
+- **Hai lớp quyền:** `workflow:read/update/manage` quyết định vào được màn hình nào; `wf_team_members` (vị trí, được QC, được duyệt) quyết định ai được kiểm việc nào.
+- Máy trạng thái nằm trong `WorkflowTask` / `WorkflowProduct`; quy tắc liên đối tượng ở service; những gì DB giữ được có thêm CHECK. Thao tác trên việc khóa dòng việc, thay đổi C2 và tạo việc khóa dòng sản phẩm.
+- API trả `actions` cho từng việc theo người đang xem; giao diện chỉ hiện đúng các nút đó và server kiểm tra lại khi thực hiện.
+- Hạn chót là ngày lịch theo múi giờ công ty.

@@ -33,6 +33,12 @@ public interface ProductCatalog {
     /** Display / validation data for variants of the company (missing ids are absent from the map). */
     Map<UUID, VariantInfo> variants(UUID companyId, Collection<UUID> variantIds);
 
+    /** Product of the company with the number of its variants that have a SKU. */
+    Optional<ProductRef> product(UUID companyId, UUID productId);
+
+    record ProductRef(UUID id, String name, int skuCount) {
+    }
+
     record VariantInfo(UUID id, UUID productId, String productName, String sku, String title, String unit, String productStatus) {
         public String label() {
             String base = "Default".equals(title) ? productName : productName + " / " + title;

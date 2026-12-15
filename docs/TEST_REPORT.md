@@ -2,6 +2,19 @@
 
 _Phase 1–3 chạy ngày 2026-11-29, Phase 4 ngày 2026-12-01, trên Windows 11, Java 21.0.11, Node 26, Docker Desktop 29.9. Mọi kết quả là từ lần chạy thực tế._
 
+## Quy trình vận hành đợt 1 + Tự fulfill đơn (2026-12-15)
+
+| Bộ test | Kết quả |
+|---|---|
+| Backend toàn bộ (`mvnw verify`) | **119/119 PASS** |
+| Frontend typecheck / lint / Vitest / build | PASS / 0 lỗi / 24/24 / PASS |
+| E2E trên image Docker (V19–V20 áp lên database có sẵn dữ liệu) | **8/8 PASS** |
+
+- `OperationsWorkflowIT` (7): các ca "Sai / Thiếu" của T01, T26, T27 thuộc phạm vi đợt 1 (C2, việc, QC); nay thao tác bị từ chối thay vì báo lỗi sau. Thêm: C2 xong tự mở việc, mở lại tự khóa; quá hạn theo giờ Việt Nam; cô lập công ty.
+- `FulfillmentFlowIT` (2): đơn có cá nhân hóa và địa chỉ → bảng xử lý → gửi hàng → đẩy lên Shopify giả lập. **Chưa thử trên shop thật.**
+- E2E `workflow.spec.ts` chỉ dùng một tài khoản; bước QC, duyệt, nghiệm thu bởi người thứ hai kiểm thử ở backend, chưa có E2E nhiều người.
+- Lỗi đã sửa: giá gợi ý của nhà cung cấp bị mất khi gõ số lượng đúng lúc giá tải về; bảng chi tiết bên phải hẹp hơn thiết kế trên mọi màn hình.
+
 ## Phase 4 — Inventory & Procurement
 
 | Bộ test | Lệnh | Kết quả |

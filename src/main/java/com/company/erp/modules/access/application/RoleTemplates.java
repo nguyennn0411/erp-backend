@@ -27,7 +27,7 @@ final class RoleTemplates {
                             "payroll:read", "payroll:approve", "kpi:read", "project:read", "project:create",
                             "store:read", "product:read", "customer:read", "order:read", "order:export",
                             "warehouse:read", "inventory:read", "supplier:read", "purchase_request:read", "purchase_request:approve",
-                            "purchase_order:read", "purchase_order:export", "fulfillment:read")),
+                            "purchase_order:read", "purchase_order:export", "fulfillment:read", "workflow:manage")),
             new Template("DEPARTMENT_MANAGER", "Trưởng phòng", "Quản lý phòng ban (gán theo phạm vi phòng ban)",
                     union(BASE, "branch:read", "member:read", "employee:read", "attendance:read", "leave:read",
                             "leave:approve", "kpi:manage", "project:create")),
@@ -56,6 +56,10 @@ final class RoleTemplates {
             new Template("FULFILLMENT_STAFF", "Nhân viên xử lý đơn", "Sản xuất, đóng gói và gửi đơn hàng",
                     union(BASE, "order:read", "product:read", "fulfillment:read", "fulfillment:update", "warehouse:read",
                             "inventory:read", "inventory:create")),
+            new Template("OPERATIONS_MANAGER", "Quản lý vận hành", "Giao việc, điều phối sản phẩm từ R&D đến Ads, QC và duyệt",
+                    union(BASE, "member:read", "workflow:manage", "product:read", "order:read", "fulfillment:read")),
+            new Template("OPERATIONS_STAFF", "Nhân viên vận hành", "R&D, Content, Thiết kế, Web, Ads: làm việc được giao",
+                    union(BASE, "product:read", "workflow:read", "workflow:update")),
             new Template("PURCHASER", "Nhân viên mua hàng", "Quản lý nhà cung cấp, đề nghị mua và đơn mua hàng (nhận hàng do kho thực hiện)",
                     union(BASE, "product:read", "product:create", "warehouse:read", "inventory:read", "supplier:manage",
                             "purchase_request:read", "purchase_request:create", "purchase_order:create", "purchase_order:read",
@@ -65,7 +69,7 @@ final class RoleTemplates {
                     union(BASE, "branch:read", "member:read", "role:read", "audit:read", "audit:export", "employee:read",
                             "attendance:read", "leave:read", "kpi:read", "project:read", "store:read", "product:read",
                             "customer:read", "order:read", "warehouse:read", "inventory:read", "supplier:read",
-                            "purchase_request:read", "purchase_order:read", "fulfillment:read")),
+                            "purchase_request:read", "purchase_order:read", "fulfillment:read", "workflow:read")),
             new Template("GUEST", "Khách", "Quyền xem tối thiểu", Set.of("company:read")));
 
     private RoleTemplates() {

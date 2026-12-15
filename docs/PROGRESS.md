@@ -136,4 +136,15 @@ Mô hình của cửa hàng: tự sản xuất (thêu tên theo yêu cầu), đ�
 
 **Việc chủ shop cần làm để chạy thật:** (a) trong Dev Dashboard, app "Company ERP" phải có thêm scope `read_merchant_managed_fulfillment_orders, write_merchant_managed_fulfillment_orders` (phát hành version mới); (b) trong ERP, trang cửa hàng hiện banner "Cấp quyền mới" → bấm và duyệt trên Shopify; (c) có địa chỉ public cố định (bước 4).
 
+## Quy trình vận hành — đợt 1 (2026-12-15)
+
+Chuyển F01 (tab C2), F26 và F27 V1.1 từ Excel vào ERP: **Vận hành › Sản phẩm / Bảng việc / QC & duyệt / Đội vận hành**. Các lỗi Excel chỉ báo sau khi nhập nay bị chặn khi thao tác.
+
+- **C2:** 13 mục; chỉ C2-04 được N/A; mục Thiếu phải ghi chú; C2-03 cần sản phẩm ERP có SKU; C2-09 và C2-13 chỉ người có quyền duyệt xác nhận; còn câu hỏi mở thì không gửi duyệt được; người gửi không tự duyệt. C2 xong → việc Content / Ảnh-Video / Web / Ads tự mở; mở lại C2 → các việc đang làm tự khóa.
+- **Việc:** 7 trạng thái của F26 + Đã hủy (thay tab lưu trữ). Chặn tự QC, tự duyệt, sai quyền QC theo RACI (Ads chỉ WEB-12/13; Content chỉ MKT-IV trừ MKT-IV07), hạn trước ngày bắt đầu, phụ thuộc chưa duyệt hoặc vòng lặp, gửi QC không có link / phiên bản. Kẹt: chờ C2, chờ việc khác, **chờ bên ngoài** (mới, F26 không có).
+- **QC & duyệt:** kết quả tính từ số lỗi; nhật ký chỉ ghi thêm (trigger DB); thứ tự tự kiểm → QC → duyệt → nghiệm thu bởi người khác → Hoàn tất.
+- **Khác với Excel:** việc CNT/IMV/WEB/ADS bắt buộc gắn sản phẩm; QC không đạt phải mô tả lỗi (mã ISS của F28 sẽ có ở đợt 2); điều kiện đăng web / chạy Ads tạm do người duyệt xác nhận kèm mã C3 trong F27.
+
+**Đợt 2:** Go-Live C3 (19 mục), Sự cố (F28). **Đợt 3:** Dashboard, KPI/SLA. Chưa có: thông báo, nhập dữ liệu từ Excel, hồ sơ claim / FBV của F01.
+
 ### Bước tiếp theo — Phase 5 (Finance & CRM)

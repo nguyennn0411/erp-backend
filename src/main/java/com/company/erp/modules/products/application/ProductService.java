@@ -320,6 +320,13 @@ public class ProductService implements ProductCatalog {
 
     @Override
     @Transactional(readOnly = true)
+    public Optional<ProductRef> product(UUID companyId, UUID productId) {
+        return products.findByIdAndCompanyId(productId, companyId).map(p -> new ProductRef(p.getId(), p.getName(),
+                (int) variants.findByCompanyIdAndProductIdOrderByTitleAsc(companyId, p.getId()).stream().filter(v -> v.getSku() != null).count()));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public List<UUID> searchVariantIds(UUID companyId, String q, int limit) {
         return variants.lookup(companyId, q == null ? "" : q.trim(), PageRequest.of(0, limit)).stream().map(ProductVariant::getId).toList();
     }
