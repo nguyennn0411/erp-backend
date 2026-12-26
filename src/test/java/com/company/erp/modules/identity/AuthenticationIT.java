@@ -64,6 +64,22 @@ class AuthenticationIT extends IntegrationTest {
     }
 
     @Test
+    void signingInFromSeveralPlacesAtOnceWorksEverywhere() throws Exception {
+        UserAccount user = createUser("parallel", false);
+        for (MvcResult r : atOnce(6, () -> rawLogin(user.getEmail(), PASSWORD))) {
+            assertThat(status(r)).as(r.getResponse().getContentAsString()).isEqualTo(200);
+            assertThat(status(clientFor(r.getResponse().getCookie("ERP_SESSION"), user).get("/api/v1/account"))).isEqualTo(200);
+        }
+    }
+
+    @Test
+    void simultaneousWrongPasswordsAllCountTowardsTheLock() throws Exception {
+        UserAccount user = createUser("parallel-lock", false);
+        for (MvcResult r : atOnce(5, () -> rawLogin(user.getEmail(), "Wrong-password-123"))) assertThat(status(r)).isEqualTo(401);
+        assertThat(status(rawLogin(user.getEmail(), PASSWORD))).isEqualTo(423);
+    }
+
+    @Test
     void unknownEmailGetsSameResponseAsWrongPassword() throws Exception {
         MvcResult r = rawLogin(unique("nobody") + "@erp.test", PASSWORD);
         assertThat(status(r)).isEqualTo(401);

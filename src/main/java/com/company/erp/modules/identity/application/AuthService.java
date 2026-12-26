@@ -85,7 +85,7 @@ public class AuthService {
         rateLimiter.acquireOrThrow("login:ip:" + request.getRemoteAddr(), rateProps.loginPerIpPerWindow(), window);
         rateLimiter.acquireOrThrow("login:acct:" + email, rateProps.loginPerAccountPerWindow(), window);
 
-        UserAccount user = users.findByEmail(email).orElse(null);
+        UserAccount user = users.lockByEmail(email).orElse(null);
         if (user == null) {
             passwordEncoder.matches(password, dummyHash);
             audit.recordAs(null, email, "auth.login_failed", "Login failed: unknown account", Map.of("reason", "unknown_account"));
@@ -132,7 +132,7 @@ public class AuthService {
             session.removeAttribute(MFA_PENDING_ATTR);
             throw new ErpException(HttpStatus.UNAUTHORIZED, "MFA_TOO_MANY_ATTEMPTS", "Too many invalid codes, sign in again");
         }
-        UserAccount user = users.findById(pending.userId())
+        UserAccount user = users.lockById(pending.userId())
                 .filter(u -> u.getStatus() == UserStatus.ACTIVE && u.isMfaEnabled())
                 .orElseThrow(() -> new ErpException(HttpStatus.UNAUTHORIZED, "MFA_SESSION_EXPIRED", "Sign in again"));
 

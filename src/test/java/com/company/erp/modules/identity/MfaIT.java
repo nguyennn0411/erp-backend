@@ -65,6 +65,15 @@ class MfaIT extends IntegrationTest {
     }
 
     @Test
+    void oneCodeSentTwiceAtOnceSignsInOnlyOnce() throws Exception {
+        Enrolled e = enroll("mfa-parallel");
+        var sessions = new java.util.concurrent.ConcurrentLinkedQueue<Cookie>();
+        for (int i = 0; i < 3; i++) sessions.add(passwordStep(e.user().getEmail()).getResponse().getCookie("ERP_SESSION"));
+        String code = TotpTestSupport.code(e.secret(), clock);
+        assertThat(atOnce(3, () -> verify(sessions.poll(), Map.of("code", code)))).extracting(this::status).containsExactlyInAnyOrder(200, 401, 401);
+    }
+
+    @Test
     void loginRequiresSecondFactorAndRotatesSessionId() throws Exception {
         Enrolled e = enroll("mfa-login");
         MvcResult step1 = passwordStep(e.user().getEmail());

@@ -2,6 +2,13 @@
 
 _Phase 1–3 chạy ngày 2026-11-29, Phase 4 ngày 2026-12-01, trên Windows 11, Java 21.0.11, Node 26, Docker Desktop 29.9. Mọi kết quả là từ lần chạy thực tế._
 
+## Đăng nhập cùng lúc (2026-12-26)
+
+Các lần đăng nhập cùng một tài khoản đúng cùng lúc từng bị trả 409, và lượt sai mật khẩu cùng lúc không được đếm đủ để khóa tài khoản. Nay dòng tài khoản được khóa khi xử lý đăng nhập nên chúng lần lượt chờ nhau.
+
+- 3 test mới, đều hỏng trước khi sửa: đăng nhập 6 nơi cùng lúc, 5 lần sai cùng lúc phải khóa tài khoản, một mã 2FA gửi 3 lần cùng lúc chỉ vào được một lần.
+- Backend toàn bộ **132/132 PASS**; E2E **9/9 PASS** trong một lượt với 3 worker dùng chung tài khoản.
+
 ## Thông báo (2026-12-26)
 
 | Bộ test | Kết quả |
@@ -12,7 +19,7 @@ _Phase 1–3 chạy ngày 2026-11-29, Phase 4 ngày 2026-12-01, trên Windows 11
 
 - `WorkflowNotificationIT` (5): ai nhận tin ở từng bước việc, bàn giao, C2 và ra mắt; thao tác bị từ chối không báo ai; hộp thư riêng theo người và công ty; nhắc một lần mỗi ngày từ 8:00.
 - `coordination.spec.ts`: người nhận thấy tin và bàn giao hiện ra mà không tải lại trang.
-- **Lỗi có sẵn, chưa sửa:** cùng một tài khoản đăng nhập ở hai nơi đúng cùng một lúc thì một nơi báo "Dữ liệu đã bị người khác thay đổi"; đăng nhập lại là được.
+- Lỗi đăng nhập cùng lúc phát hiện trong lần chạy này: đã sửa, xem mục trên.
 
 ## Quy trình vận hành đợt 2: điều phối (2026-12-15)
 

@@ -141,6 +141,23 @@ public abstract class IntegrationTest {
                 .content(json.writeValueAsString(Map.of("email", email, "password", password)))).andReturn();
     }
 
+    /** Sends the same request from several threads at once. */
+    protected java.util.List<MvcResult> atOnce(int times, java.util.concurrent.Callable<MvcResult> request) throws Exception {
+        var barrier = new java.util.concurrent.CyclicBarrier(times);
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(times)) {
+            var running = new java.util.ArrayList<java.util.concurrent.Future<MvcResult>>();
+            for (int i = 0; i < times; i++) {
+                running.add(pool.submit(() -> {
+                    barrier.await();
+                    return request.call();
+                }));
+            }
+            var results = new java.util.ArrayList<MvcResult>();
+            for (var f : running) results.add(f.get(60, java.util.concurrent.TimeUnit.SECONDS));
+            return results;
+        }
+    }
+
     protected Client login(UserAccount user) throws Exception {
         MvcResult r = rawLogin(user.getEmail(), PASSWORD);
         if (r.getResponse().getStatus() != 200) {
