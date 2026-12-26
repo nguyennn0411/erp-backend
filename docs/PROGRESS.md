@@ -169,7 +169,8 @@ Thêm **Vận hành › KPI & SLA** theo KPI-SLA-01 V1.0: 17 KPI và 12 SLA th�
 - **Công bằng:** loại việc bị chặn do C2 / việc trước / bên ngoài; SLA chỉ đếm giờ làm việc, trừ ngày nghỉ, và chỉ chạy khi việc làm được. Tuần chưa xong và mẫu dưới 5 không tính vào trung bình.
 - **Duyệt:** Đề xuất → Đang đo → Giám đốc duyệt sau ít nhất 2 tuần đủ số liệu. Chưa duyệt thì màn hình ghi rõ là thử nghiệm. Không nối với điểm KPI nhân sự và lương.
 - **Đang chờ quá hạn SLA:** danh sách việc đang quá giới hạn và người phải xử lý.
-- **Giới hạn:** việc có trước V25 không có lịch sử giờ nên không tính SLA; việc nhập từ Excel cũng vậy. Chưa có thông báo khi quá SLA.
+- **Thông báo quá hạn SLA:** báo người phải xử lý và cấp trên theo cột Escalation của KPI-SLA-01 (S01-01: Giám đốc; các SLA tự tính khác: Operations Manager). Kiểm tra 10 phút một lần, chỉ trong giờ làm việc; mỗi lần quá hạn báo một lần; nhiều việc cùng lúc gộp thành một tin. 4 SLA nhập tay không báo được.
+- **Giới hạn:** việc có trước V25 không có lịch sử giờ nên không tính SLA; việc nhập từ Excel cũng vậy.
 
 ## Quy trình vận hành — đợt 2: điều phối giữa các phòng (2026-12-15)
 

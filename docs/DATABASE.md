@@ -35,6 +35,8 @@ _Cập nhật: Phase 3. Schema do Flyway sở hữu (`src/main/resources/db/migr
 | V23 | `V23__workflow_changes.sql` | `wf_changes` (người duyệt khác người đề xuất), `wf_change_parties` (mỗi phòng một dòng, nối tới việc cập nhật); không thêm quyền |
 | V24 | `V24__workflow_import.sql` | `wf_tasks.external_ref`, `wf_questions.external_ref`: mã trong Excel, duy nhất theo công ty / sản phẩm để không nhập trùng |
 | V25 | `V25__workflow_metrics.sql` | `wf_task_events` (lịch sử trạng thái việc, chỉ thêm), `wf_metrics` (mục tiêu và trạng thái khác bản gốc), `wf_metric_logs` (số nhập tay theo người × tuần); không thêm quyền |
+| V26 | `V26__sla_alerts.sql` | `wf_sla_alerts`: lần quá hạn SLA nào đã báo (việc + SLA + lúc bắt đầu tính); không thêm quyền |
+| V27 | `V27__work_days_length.sql` | `work_schedules.work_days` dài 60 ký tự: trước đó lịch từ 5 ngày trở lên không lưu được |
 | V19 | `V19__order_fulfillment.sql` | `orders.note/shipping_name/shipping_phone/shipping_address (jsonb)/shipping_method`, `order_items.custom_attributes (jsonb)`, `stores.handling_days`, bảng `order_work`, `fulfillments` (kho / chứng từ có thể null, `tracking_url`, `notify_customer`, `shopify_status`, `shopify_fulfillment_id`, `request_id` unique/công ty), `sync_jobs.reference_id` + loại FULFILL, 3 quyền `fulfillment:*`, vai trò FULFILLMENT_STAFF |
 
 ## Bảng
@@ -130,7 +132,7 @@ Từ V5, mọi bảng theo công ty có `UNIQUE (company_id, id)` và bảng con
 - Khi tạo công ty: 16 vai trò hệ thống (thêm PURCHASER, FULFILLMENT_STAFF, OPERATIONS_MANAGER, OPERATIONS_STAFF) + membership Owner (cùng transaction).
 
 ## Kiểm thử migration
-`MigrationIT` (Testcontainers PostgreSQL 18 sạch): tất cả migration V1–V25 SUCCESS, không pending, catalog 116 quyền, audit append-only, trigger cô lập tenant, CHECK email lowercase. Hibernate `validate` khớp schema khi context khởi động.
+`MigrationIT` (Testcontainers PostgreSQL 18 sạch): tất cả migration V1–V27 SUCCESS, không pending, catalog 116 quyền, audit append-only, trigger cô lập tenant, CHECK email lowercase. Hibernate `validate` khớp schema khi context khởi động.
 
 ## Sao lưu
 `infrastructure/backup/backup.ps1` (`pg_dump -Fc`) và `restore.ps1`. Luôn sao lưu `ERP_ENCRYPTION_KEY` cùng bản dump.

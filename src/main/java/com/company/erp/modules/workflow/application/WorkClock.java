@@ -25,6 +25,12 @@ record WorkClock(Schedule schedule, Set<LocalDate> holidays) {
         return seconds / 60.0;
     }
 
+    /** Whether people are at work at this moment. */
+    boolean open(Instant at) {
+        LocalDate d = day(at);
+        return days(d, d) > 0 && !at.isBefore(opening(d)) && at.isBefore(d.atTime(schedule.workEnd()).atZone(schedule.zone()).toInstant());
+    }
+
     double minutesPerDay() {
         return Duration.between(schedule.workStart(), schedule.workEnd()).toSeconds() / 60.0;
     }

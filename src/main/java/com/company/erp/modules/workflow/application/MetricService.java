@@ -96,6 +96,10 @@ public class MetricService {
     public record LogCommand(LocalDate week, UUID userId, BigDecimal value, int sample, String sourceRef, String note, Long version) {
     }
 
+    /** A running clock beyond its target. */
+    record Late(Running clock, BigDecimal target) {
+    }
+
     private record Key(UUID person, LocalDate week) {
     }
 
@@ -134,6 +138,12 @@ public class MetricService {
         this.access = access;
         this.audit = audit;
         this.clock = clock;
+    }
+
+    /** For the background alerts: everything that waits too long now. */
+    @Transactional(readOnly = true)
+    List<Late> late(UUID companyId) {
+        return late(companyId, measure(companyId).running(), own(companyId));
     }
 
     @Transactional(readOnly = true)
@@ -237,7 +247,7 @@ public class MetricService {
         boolean approver = me != null && me.mayApprove();
         boolean director = approver && me.getRoleCode() == RoleCode.GD;
         boolean all = manage || approver;
-        Map<Metric, MetricSetting> own = settings.findByCompanyId(companyId).stream().collect(Collectors.toMap(MetricSetting::getMetric, s -> s));
+        Map<Metric, MetricSetting> own = own(companyId);
 
         Set<UUID> ids = new HashSet<>(members.keySet());
         measured.values().values().forEach(v -> v.forEach((k, x) -> {
@@ -264,15 +274,25 @@ public class MetricService {
                     director && s.getStatus() == MetricStatus.MEASURING && weeks >= MIN_WEEKS, rows);
         }).toList();
 
-        List<LateView> late = measured.running().stream().filter(r -> all || CurrentUser.id().equals(r.person())).map(r -> {
-            MetricSetting s = own.getOrDefault(r.metric(), new MetricSetting(companyId, r.metric()));
-            if (s.getStatus() == MetricStatus.RETIRED || s.getTarget() == null || r.value() <= s.getTarget().doubleValue()) return null;
+        List<LateView> late = late(companyId, measured.running(), own).stream().filter(l -> all || CurrentUser.id().equals(l.clock().person())).map(l -> {
+            Running r = l.clock();
             return new LateView(r.metric().code(), r.task().getId(), r.task().getNumber(), r.task().getName(), r.person(), names.get(r.person()), round(r.value()),
-                    s.getTarget());
-        }).filter(Objects::nonNull).sorted(Comparator.comparing((LateView l) -> l.target().signum() == 0 ? 0 : -l.value() / l.target().doubleValue())).toList();
+                    l.target());
+        }).sorted(Comparator.comparing((LateView l) -> l.target().signum() == 0 ? 0 : -l.value() / l.target().doubleValue())).toList();
 
         List<LocalDate> weeks = Stream.iterate(measured.week(), w -> w.minusWeeks(1)).limit(WEEKS + 1).toList();
         return new Board(weeks, MIN_SAMPLE, MIN_WEEKS, all, manage, director, views, late);
+    }
+
+    private Map<Metric, MetricSetting> own(UUID companyId) {
+        return settings.findByCompanyId(companyId).stream().collect(Collectors.toMap(MetricSetting::getMetric, s -> s));
+    }
+
+    private static List<Late> late(UUID companyId, List<Running> running, Map<Metric, MetricSetting> own) {
+        return running.stream().map(r -> {
+            MetricSetting s = own.getOrDefault(r.metric(), new MetricSetting(companyId, r.metric()));
+            return s.getStatus() == MetricStatus.RETIRED || s.getTarget() == null || r.value() <= s.getTarget().doubleValue() ? null : new Late(r, s.getTarget());
+        }).filter(Objects::nonNull).toList();
     }
 
     private static RowView row(Key k, Value v, Map<UUID, String> names, LocalDate current) {

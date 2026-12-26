@@ -12,6 +12,9 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Table;
 
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
+
 import com.company.erp.shared.persistence.BaseEntity;
 
 @Entity
@@ -25,16 +28,19 @@ public class WorkSchedule extends BaseEntity {
     @Column(name = "company_id", nullable = false, updatable = false)
     private UUID companyId;
 
+    // wall-clock times: without this they are shifted by the time zone of the server
+    @JdbcTypeCode(SqlTypes.LOCAL_TIME)
     @Column(name = "work_start", nullable = false)
     private LocalTime workStart;
 
+    @JdbcTypeCode(SqlTypes.LOCAL_TIME)
     @Column(name = "work_end", nullable = false)
     private LocalTime workEnd;
 
     @Column(name = "late_grace_minutes", nullable = false)
     private short lateGraceMinutes;
 
-    @Column(name = "work_days", nullable = false, length = 30)
+    @Column(name = "work_days", nullable = false, length = 60)
     private String workDays;
 
     protected WorkSchedule() {

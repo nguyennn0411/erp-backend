@@ -137,4 +137,5 @@ Docker Compose (profiles `app`, `proxy`, `monitoring`, `storage`), Caddy HTTPS +
 - Trang Điều phối (`CoordinationService`) tính trực tiếp từ dữ liệu, không có bảng tổng hợp.
 - Hạn chót là ngày lịch theo múi giờ công ty.
 - **Thông báo:** `WorkflowNotifier` phát `NotificationEvent` (trong `shared`); module `notifications` lưu trong cùng transaction nên thao tác bị hủy thì không có tin. Module khác muốn báo chỉ cần phát event này và thêm nội dung cho `kind` ở giao diện. `ReminderService` chạy mỗi 10 phút, khóa chống trùng `daily:<ngày>` bảo đảm một tin mỗi ngày kể cả khi máy chủ tắt lúc 8:00; tắt bằng `ERP_JOBS_ENABLED=false`.
+- **Báo quá hạn SLA:** `SlaAlertService` chạy mỗi 10 phút, dùng cùng phép tính với trang KPI & SLA (`MetricService.late`). `wf_sla_alerts` ghi lần quá hạn đã báo; `since` là lúc đồng hồ bắt đầu, nên vòng duyệt sau của cùng việc được báo lại. Ghi và gửi tin trong một transaction.
 - Chuông hỏi máy chủ mỗi 30 giây khi tab đang hiện, nên phiên không hết hạn do không thao tác chừng nào tab còn mở trước mặt.

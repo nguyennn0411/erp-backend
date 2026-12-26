@@ -69,6 +69,11 @@ public enum Metric {
         return !sla() && role == null;
     }
 
+    /** Who is told when work waits longer than this SLA, besides the person who has to act. */
+    public Escalation escalation() {
+        return this == S01_01 ? Escalation.DIRECTOR : Escalation.LEADER;
+    }
+
     public MetricStatus trialStatus() {
         return this == K02_01 || this == K05_02 || this == S01_01 ? MetricStatus.MEASURING : MetricStatus.PROPOSED;
     }

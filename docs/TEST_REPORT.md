@@ -2,6 +2,18 @@
 
 _Phase 1–3 chạy ngày 2026-11-29, Phase 4 ngày 2026-12-01, trên Windows 11, Java 21.0.11, Node 26, Docker Desktop 29.9. Mọi kết quả là từ lần chạy thực tế._
 
+## Thông báo quá hạn SLA (2026-12-26)
+
+| Bộ test | Kết quả |
+|---|---|
+| Backend toàn bộ (`mvnw test`, 2 tiến trình; `ShopifyIT` chạy riêng vì dùng chung cổng 47613) | **152/152 PASS** (145 + 7) |
+| Frontend typecheck / lint / Vitest | PASS / 0 lỗi / 25/25 |
+| E2E trên image Docker (V27) | **11/11 PASS** trong một lượt |
+
+- `WorkflowSlaAlertIT` (7): báo đúng người và đúng cấp trên, mỗi lần quá hạn một tin, vòng duyệt sau báo lại, chưa chỉ định người duyệt, ngoài giờ và ngày nghỉ, gộp nhiều việc, SLA ngừng dùng, lịch làm việc riêng của công ty.
+- Chạy thật trên Docker bằng một công ty thử với giới hạn SLA rất nhỏ: bộ hẹn giờ tự gửi 2 tin, hiện ở chuông trên màn hình máy tính và điện thoại. Kiểm tra này làm một lần, không nằm trong bộ E2E.
+- Lỗi cũ tìm thấy và đã sửa: lịch làm việc từ 5 ngày trở lên không lưu được (V27); giờ làm bị lệch khi máy chủ không chạy UTC.
+
 ## KPI & SLA (2026-12-26)
 
 | Bộ test | Kết quả |

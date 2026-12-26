@@ -80,6 +80,25 @@ class WorkflowNotifier {
         events.publishEvent(new NotificationEvent(companyId, Set.of(to), kind, null, null, params, key));
     }
 
+    /** Work beyond its SLA: one task is named, several are counted. Nobody caused it, so there is no actor. */
+    void sla(String kind, UUID companyId, UUID to, List<MetricService.Late> late) {
+        TeamMember m = team.index(companyId).get(to);
+        if (m == null || !m.isActive()) return;
+        if (late.size() > 1) {
+            events.publishEvent(new NotificationEvent(companyId, Set.of(to), kind + "_MANY", null, null, Map.of("count", String.valueOf(late.size())), null));
+            return;
+        }
+        MetricCalculator.Running r = late.getFirst().clock();
+        Map<String, String> p = params(r.task(), null);
+        p.put("number", r.task().getNumber());
+        p.put("sla", r.metric().code());
+        p.put("unit", r.metric().unit().name());
+        p.put("limit", late.getFirst().target().stripTrailingZeros().toPlainString());
+        String person = r.person() == null ? null : team.names(companyId, List.of(r.person())).get(r.person());
+        if (person != null && !to.equals(r.person())) p.put("person", person);
+        events.publishEvent(new NotificationEvent(companyId, Set.of(to), kind, "workflow_task", r.task().getId(), p, null));
+    }
+
     // ---------------------------------------------------------------- who
 
     Set<UUID> approvers(UUID companyId) {

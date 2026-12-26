@@ -33,8 +33,8 @@ final class MetricCalculator {
     record Observation(Metric metric, UUID person, LocalDate day, double value, boolean excluded) {
     }
 
-    /** A clock that is running now; {@code person} may be unknown (any approver). */
-    record Running(Metric metric, WorkflowTask task, UUID person, double value) {
+    /** A clock that is running now; {@code person} may be unknown (any approver), {@code since} tells its rounds apart. */
+    record Running(Metric metric, WorkflowTask task, UUID person, Instant since, double value) {
     }
 
     /** Status of a task from {@code from} until {@code to} (null: still). */
@@ -129,8 +129,8 @@ final class MetricCalculator {
             }
         }
         if (t.getStatus() != TaskStatus.QC_PENDING) return;
-        if (passed != null) running(Metric.S01_01, t, t.getApproverId(), clock.minutes(passed, now));
-        else if (submitted != null && roles.get(t.getReviewerId()) == RoleCode.CT) running(Metric.S02_03, t, t.getReviewerId(), clock.minutes(submitted, now));
+        if (passed != null) running(Metric.S01_01, t, t.getApproverId(), passed, clock.minutes(passed, now));
+        else if (submitted != null && roles.get(t.getReviewerId()) == RoleCode.CT) running(Metric.S02_03, t, t.getReviewerId(), submitted, clock.minutes(submitted, now));
     }
 
     /** From the moment a person has work that can begin until they start it or say what stops them. */
@@ -150,7 +150,7 @@ final class MetricCalculator {
                 return;
             }
         }
-        if (since != null) running(Metric.S00_01, t, who, clock.minutes(since, now));
+        if (since != null) running(Metric.S00_01, t, who, since, clock.minutes(since, now));
     }
 
     /** Working time until the output first goes to QC. */
@@ -164,7 +164,7 @@ final class MetricCalculator {
                 return;
             }
         }
-        if (t.getStatus() != TaskStatus.BLOCKED) running(m, t, t.getAssigneeId(), minutes);
+        if (t.getStatus() != TaskStatus.BLOCKED) running(m, t, t.getAssigneeId(), t.getCreatedAt(), minutes);
     }
 
     /** When the work could begin: planned and its predecessor approved; null while it cannot. */
@@ -200,8 +200,8 @@ final class MetricCalculator {
         add(m, person, day, inUnit(m, minutes), false);
     }
 
-    private void running(Metric m, WorkflowTask t, UUID person, double minutes) {
-        running.add(new Running(m, t, person, inUnit(m, minutes)));
+    private void running(Metric m, WorkflowTask t, UUID person, Instant since, double minutes) {
+        running.add(new Running(m, t, person, since, inUnit(m, minutes)));
     }
 
     private double inUnit(Metric m, double minutes) {
