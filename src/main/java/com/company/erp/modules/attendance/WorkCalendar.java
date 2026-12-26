@@ -19,6 +19,9 @@ public interface WorkCalendar {
     /** Working days in [from, to] (inclusive): configured work weekdays minus company holidays. */
     int workingDays(UUID companyId, LocalDate from, LocalDate to);
 
+    /** Company holidays in [from, to]. */
+    Set<LocalDate> holidays(UUID companyId, LocalDate from, LocalDate to);
+
     /** Days with an attendance record of status PRESENT or LATE in [from, to]. */
     int presentDays(UUID companyId, UUID employeeId, LocalDate from, LocalDate to);
 

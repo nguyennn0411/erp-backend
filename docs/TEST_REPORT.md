@@ -2,6 +2,17 @@
 
 _Phase 1–3 chạy ngày 2026-11-29, Phase 4 ngày 2026-12-01, trên Windows 11, Java 21.0.11, Node 26, Docker Desktop 29.9. Mọi kết quả là từ lần chạy thực tế._
 
+## KPI & SLA (2026-12-26)
+
+| Bộ test | Kết quả |
+|---|---|
+| Backend toàn bộ (`mvnw verify`) | **145/145 PASS** |
+| Frontend typecheck / lint / Vitest | PASS / 0 lỗi / 25/25 |
+| E2E trên image Docker (V25) | **11/11 PASS** trong một lượt |
+
+- `WorkflowMetricIT` (6): giờ làm việc trừ đêm, cuối tuần và ngày lễ; loại trừ khi chờ C2 / bên ngoài; chờ việc trước; tuần chưa xong và mẫu nhỏ; duyệt sau 2 tuần chỉ bởi Giám đốc; ai thấy số của ai; nhập tay; sự cố nghiêm trọng; việc có trước V25.
+- Đăng nhập giới hạn 10 lần mỗi tài khoản trong 15 phút: chạy E2E nhiều lượt liên tiếp sẽ bị chặn, cần chờ hết 15 phút.
+
 ## Nhập từ Excel (2026-12-26)
 
 | Bộ test | Kết quả |

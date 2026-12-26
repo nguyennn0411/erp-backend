@@ -350,6 +350,17 @@ Chỉ hộp thư của chính người dùng trong công ty đang chọn; không
 | POST | `/changes/{id}/approve` · `/reject` | người có quyền duyệt, không phải người đề xuất |
 | POST | `/changes/{id}/withdraw` | người đề xuất hoặc quản lý, khi chưa duyệt |
 
+# KPI & SLA — `/api/v1/workflow/metrics`
+Mọi lệnh trả lại cả bảng. Phần trăm là số thập phân (0.95). `version` = null khi chỉ số chưa ai sửa.
+
+| Method | Path | Quyền |
+|---|---|---|
+| GET | `/` | `workflow:read`; quản lý và người có quyền duyệt thấy mọi người, người khác chỉ thấy số cả đội và của mình |
+| PUT | `/{code}/target` | `workflow:manage`, khi chưa duyệt |
+| PUT | `/{code}/status` | `workflow:manage`; duyệt hoặc mở lại chỉ tiêu đã duyệt: Giám đốc (GD, có quyền duyệt), sau ít nhất 2 tuần đủ số liệu |
+| PUT | `/{code}/log` | `workflow:manage`; chỉ với chỉ số ERP không tự tính; trùng tuần và người → 409 `DUP_WEEK` |
+| DELETE | `/logs/{id}` | `workflow:manage` |
+
 # Nhập từ Excel — `/api/v1/workflow/import`
 `multipart/form-data`, tối đa 5 MB; cần `workflow:manage`. File không được lưu lại.
 

@@ -311,9 +311,13 @@ public class AttendanceService implements WorkCalendar, com.company.erp.modules.
     @Transactional(readOnly = true)
     public int workingDays(UUID companyId, LocalDate from, LocalDate to) {
         if (to.isBefore(from)) return 0;
-        Set<LocalDate> off = holidays.findByCompanyIdAndDateBetweenOrderByDateAsc(companyId, from, to).stream()
-                .map(Holiday::getDate).collect(Collectors.toSet());
-        return WorkCalendar.countWorkingDays(from, to, schedule(companyId).workDays(), off);
+        return WorkCalendar.countWorkingDays(from, to, schedule(companyId).workDays(), holidays(companyId, from, to));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Set<LocalDate> holidays(UUID companyId, LocalDate from, LocalDate to) {
+        return holidays.findByCompanyIdAndDateBetweenOrderByDateAsc(companyId, from, to).stream().map(Holiday::getDate).collect(Collectors.toSet());
     }
 
     @Override

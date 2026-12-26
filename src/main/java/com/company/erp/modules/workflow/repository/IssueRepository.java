@@ -22,6 +22,8 @@ public interface IssueRepository extends JpaRepository<Issue, UUID> {
 
     Optional<Issue> findByIdAndCompanyId(UUID id, UUID companyId);
 
+    List<Issue> findByCompanyIdAndSeverity(UUID companyId, Severity severity);
+
     List<Issue> findByTaskIdAndStatusInAndSeverityIn(UUID taskId, Collection<IssueStatus> statuses, Collection<Severity> severities);
 
     @Query("""

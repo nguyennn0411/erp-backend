@@ -161,6 +161,16 @@ Chuông trên thanh đầu trang: số chưa đọc, danh sách, bấm vào mở
 - **Nhắc hằng ngày từ 8:00** (giờ công ty): mỗi người tối đa một tin gộp việc trễ / đến hạn, chờ kiểm, chờ nhận, lỗi cần sửa; quản lý vận hành thêm một tin cả đội. Không có gì thì không gửi.
 - Giữ 180 ngày. **Chưa có:** email / Zalo / Telegram, tự chọn loại thông báo, thông báo từ các module khác (nghỉ phép, mua hàng…) — hạ tầng dùng chung được.
 
+## KPI & SLA (2026-12-26)
+
+Thêm **Vận hành › KPI & SLA** theo KPI-SLA-01 V1.0: 17 KPI và 12 SLA thử nghiệm.
+
+- **ERP tự tính 9 KPI và 8 SLA** theo người và tuần (thứ Hai) từ việc, nhật ký QC và sự cố. 8 KPI và 4 SLA còn lại (ảnh, video, checkout, ads…) ERP chưa có dữ liệu nên quản lý nhập số tuần kèm nguồn.
+- **Công bằng:** loại việc bị chặn do C2 / việc trước / bên ngoài; SLA chỉ đếm giờ làm việc, trừ ngày nghỉ, và chỉ chạy khi việc làm được. Tuần chưa xong và mẫu dưới 5 không tính vào trung bình.
+- **Duyệt:** Đề xuất → Đang đo → Giám đốc duyệt sau ít nhất 2 tuần đủ số liệu. Chưa duyệt thì màn hình ghi rõ là thử nghiệm. Không nối với điểm KPI nhân sự và lương.
+- **Đang chờ quá hạn SLA:** danh sách việc đang quá giới hạn và người phải xử lý.
+- **Giới hạn:** việc có trước V25 không có lịch sử giờ nên không tính SLA; việc nhập từ Excel cũng vậy. Chưa có thông báo khi quá SLA.
+
 ## Quy trình vận hành — đợt 2: điều phối giữa các phòng (2026-12-15)
 
 Thêm **Vận hành › Điều phối / Bàn giao / Sự cố** và mục **C3 — Go-Live** trong trang sản phẩm (nguồn: SYS-04/05/06, F27, F28, RACI-01).
@@ -170,8 +180,6 @@ Thêm **Vận hành › Điều phối / Bàn giao / Sự cố** và mục **C3 
 - **C3 (19 mục):** từng phòng xác nhận phần mình kèm biểu mẫu và bằng chứng; M1–W4 đạt → duyệt đăng web, đủ 19 → duyệt chạy Ads; người gửi không tự duyệt; giám đốc quyết định. Mục đã đạt bị hỏng thì phê duyệt và quyết định liên quan tự rơi. Thay công tắc tạm của đợt 1.
 - **Điều phối:** ma trận phòng chờ phòng, danh sách cần xử lý (ai, lý do, hạn), tiến độ sản phẩm, tải theo phòng và theo người.
 - **Khác với SOP:** H11 (Website → Fulfillment) dùng được kèm cảnh báo, dù SYS-05 ghi BLOCKED (CF-07). Không cho ra mắt khi sản phẩm còn lỗi nghiêm trọng.
-
-**Chưa có:** KPI / SLA.
 
 ## Quy trình vận hành — đợt 1 (2026-12-15)
 

@@ -33,12 +33,14 @@ import com.company.erp.modules.workflow.domain.QcLevel;
 import com.company.erp.modules.workflow.domain.QcLog;
 import com.company.erp.modules.workflow.domain.QcResult;
 import com.company.erp.modules.workflow.domain.Severity;
+import com.company.erp.modules.workflow.domain.TaskEvent;
 import com.company.erp.modules.workflow.domain.TaskStatus;
 import com.company.erp.modules.workflow.domain.TeamMember;
 import com.company.erp.modules.workflow.domain.WorkflowProduct;
 import com.company.erp.modules.workflow.domain.WorkflowTask;
 import com.company.erp.modules.workflow.repository.HandoffRepository;
 import com.company.erp.modules.workflow.repository.QcLogRepository;
+import com.company.erp.modules.workflow.repository.TaskEventRepository;
 import com.company.erp.modules.workflow.repository.WorkflowProductRepository;
 import com.company.erp.modules.workflow.repository.WorkflowTaskRepository;
 import com.company.erp.shared.auditing.AuditPublisher;
@@ -110,6 +112,7 @@ public class WorkflowTaskService {
     private final WorkflowTaskRepository tasks;
     private final WorkflowProductRepository products;
     private final QcLogRepository logs;
+    private final TaskEventRepository events;
     private final HandoffRepository handoffs;
     private final IssueService issues;
     private final WorkflowNotifier notify;
@@ -119,11 +122,12 @@ public class WorkflowTaskService {
     private final AuditPublisher audit;
     private final Clock clock;
 
-    public WorkflowTaskService(WorkflowTaskRepository tasks, WorkflowProductRepository products, QcLogRepository logs,
+    public WorkflowTaskService(WorkflowTaskRepository tasks, WorkflowProductRepository products, QcLogRepository logs, TaskEventRepository events,
             HandoffRepository handoffs, IssueService issues, WorkflowNotifier notify, TeamService team, DocumentNumbers numbers, AccessControl access, AuditPublisher audit, Clock clock) {
         this.tasks = tasks;
         this.products = products;
         this.logs = logs;
+        this.events = events;
         this.handoffs = handoffs;
         this.issues = issues;
         this.notify = notify;
@@ -216,7 +220,9 @@ public class WorkflowTaskService {
             if (blockedReason != null) t.block(BlockedKind.EXTERNAL, blockedReason);
             else if (started && runnable(t)) t.start();
         }
-        return tasks.saveAndFlush(t);
+        tasks.saveAndFlush(t);
+        events.save(new TaskEvent(t, clock.instant()));
+        return t;
     }
 
     private boolean runnable(WorkflowTask t) {
@@ -738,7 +744,9 @@ public class WorkflowTaskService {
         return detail(t);
     }
 
+    /** Every action on a task ends here: the audit log, and the history the KPI and SLA are measured from. */
     private void record(String action, WorkflowTask t, String summary, Map<String, Object> details) {
+        events.save(new TaskEvent(t, clock.instant()));
         audit.record("workflow_task." + action, "workflow_task", t.getId(), summary, details);
     }
 

@@ -126,7 +126,8 @@ Docker Compose (profiles `app`, `proxy`, `monitoring`, `storage`), Caddy HTTPS +
 
 ## 13. Quy trình vận hành (module `workflow`)
 
-- Phụ thuộc một chiều: `workflow → products / access / company`; không dùng chung với module `tasks` (khác trạng thái và luật duyệt).
+- Phụ thuộc một chiều: `workflow → products / attendance (lịch làm việc) / access / company`; không dùng chung với module `tasks` (khác trạng thái và luật duyệt).
+- **KPI & SLA:** `WorkflowTaskService.record` ghi trạng thái việc sau mỗi thao tác vào `wf_task_events`. `MetricCalculator` đổi lịch sử việc, nhật ký QC và sự cố thành từng số đo; `WorkClock` chỉ đếm giờ làm việc theo lịch chấm công. Kết quả tính lại mỗi lần xem, không lưu sẵn; chỉ mục tiêu / trạng thái (`wf_metrics`) và số nhập tay (`wf_metric_logs`) được lưu. Tách khỏi module `kpi` (điểm nhân sự) và lương.
 - **Nhập Excel:** `ExcelFile` đọc .xlsx bằng Apache POI (giới hạn 40 MB sau giải nén, 1000 dòng mỗi tab), nhận cột theo tên. `ImportService` dùng cùng quy tắc với màn hình; xem trước là nhập thật trong transaction rồi rollback.
 - **Hai lớp quyền:** `workflow:read/update/manage` quyết định vào được màn hình nào; `wf_team_members` (vị trí, được QC, được duyệt) quyết định ai được kiểm việc nào.
 - Máy trạng thái nằm trong `WorkflowTask` / `WorkflowProduct`; quy tắc liên đối tượng ở service; những gì DB giữ được có thêm CHECK. Thao tác trên việc khóa dòng việc, thay đổi C2 và tạo việc khóa dòng sản phẩm.
