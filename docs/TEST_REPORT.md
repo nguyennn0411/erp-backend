@@ -2,6 +2,17 @@
 
 _Phase 1–3 chạy ngày 2026-11-29, Phase 4 ngày 2026-12-01, trên Windows 11, Java 21.0.11, Node 26, Docker Desktop 29.9. Mọi kết quả là từ lần chạy thực tế._
 
+## Thay đổi sau bàn giao (2026-12-26)
+
+| Bộ test | Kết quả |
+|---|---|
+| Backend toàn bộ (`mvnw verify`) | **134/134 PASS** |
+| Frontend typecheck / lint / Vitest | PASS / 0 lỗi / 24/24 |
+| E2E trên image Docker (V23) | **9/9 PASS** (lượt trước đó 3 spec quá 5 giây chờ ở đăng nhập vì chạy cùng lúc với `mvnw verify`; nhật ký cho thấy đăng nhập thành công) |
+
+- `WorkflowChangeIT` (2): liệt kê phòng đang dùng, không bỏ sót phòng, không tự duyệt, tạo việc, ai được báo, chặn ra mắt, cô lập công ty.
+- `coordination.spec.ts`: R&D báo đổi giá, giám đốc duyệt, Website nhận tin và việc.
+
 ## Đăng nhập cùng lúc (2026-12-26)
 
 Các lần đăng nhập cùng một tài khoản đúng cùng lúc từng bị trả 409, và lượt sai mật khẩu cùng lúc không được đếm đủ để khóa tài khoản. Nay dòng tài khoản được khóa khi xử lý đăng nhập nên chúng lần lượt chờ nhau.

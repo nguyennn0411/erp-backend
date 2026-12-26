@@ -181,7 +181,11 @@ public class WorkflowTaskService {
     @Transactional
     public TaskDetail create(TaskCommand c) {
         access.require("workflow:manage");
-        UUID companyId = access.requireCompanyId();
+        return detail(add(access.requireCompanyId(), c, "TASK_ASSIGNED", null));
+    }
+
+    /** Creates a task and tells the assignee; the caller has checked the permission. */
+    WorkflowTask add(UUID companyId, TaskCommand c, String notice, String noticeDetail) {
         if (c.department() == null) throw ErpException.badRequest("INVALID_DEPARTMENT", "Department is required");
         WorkflowProduct product = null;
         if (c.productId() != null) {
@@ -197,8 +201,8 @@ public class WorkflowTaskService {
         if (waitsForC2(t, product)) t.block(BlockedKind.C2, WAITING_C2);
         tasks.saveAndFlush(t);
         record("created", t, "Created task " + t.getNumber() + " " + t.getName(), Map.of("status", t.getStatus().name()));
-        notify.task("TASK_ASSIGNED", t, List.of(t.getAssigneeId()), null);
-        return detail(t);
+        notify.task(notice, t, List.of(t.getAssigneeId()), noticeDetail);
+        return t;
     }
 
     @Transactional

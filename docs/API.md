@@ -339,3 +339,13 @@ Chỉ hộp thư của chính người dùng trong công ty đang chọn; không
 | GET | `/unread-count` | `{count}` |
 | POST | `/{id}/read` | 204 |
 | POST | `/read-all?upTo={seq}` | chỉ các tin tới `seq` đã thấy |
+
+# Thay đổi sau bàn giao — `/api/v1/workflow`
+
+| Method | Path | Ghi chú |
+|---|---|---|
+| GET | `/changes?productId` | `workflow:read` |
+| GET | `/products/{id}/users?source=RND` | các phòng đang dùng dữ liệu, trừ phòng sở hữu |
+| POST | `/products/{id}/changes` | phòng sở hữu hoặc `workflow:manage`; phải đủ mọi phòng ở trên |
+| POST | `/changes/{id}/approve` · `/reject` | người có quyền duyệt, không phải người đề xuất |
+| POST | `/changes/{id}/withdraw` | người đề xuất hoặc quản lý, khi chưa duyệt |

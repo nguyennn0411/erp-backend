@@ -34,6 +34,7 @@ import com.company.erp.modules.workflow.domain.WorkflowProduct;
 import com.company.erp.modules.workflow.domain.WorkflowTask;
 import com.company.erp.modules.workflow.repository.C2ItemRepository;
 import com.company.erp.modules.workflow.repository.C3ItemRepository;
+import com.company.erp.modules.workflow.repository.ChangeRepository;
 import com.company.erp.modules.workflow.repository.QuestionRepository;
 import com.company.erp.modules.workflow.repository.WorkflowProductRepository;
 import com.company.erp.modules.workflow.repository.WorkflowTaskRepository;
@@ -95,6 +96,7 @@ public class WorkflowProductService {
     private final C2ItemRepository items;
     private final C3ItemRepository c3Items;
     private final IssueService issues;
+    private final ChangeRepository changes;
     private final WorkflowNotifier notify;
     private final QuestionRepository questions;
     private final WorkflowTaskRepository tasks;
@@ -105,13 +107,14 @@ public class WorkflowProductService {
     private final AuditPublisher audit;
     private final Clock clock;
 
-    public WorkflowProductService(WorkflowProductRepository products, C2ItemRepository items, C3ItemRepository c3Items, IssueService issues, WorkflowNotifier notify,
+    public WorkflowProductService(WorkflowProductRepository products, C2ItemRepository items, C3ItemRepository c3Items, IssueService issues, ChangeRepository changes, WorkflowNotifier notify,
             QuestionRepository questions, WorkflowTaskRepository tasks, WorkflowTaskService taskService, TeamService team, ProductCatalog catalog, AccessControl access,
             AuditPublisher audit, Clock clock) {
         this.products = products;
         this.items = items;
         this.c3Items = c3Items;
         this.issues = issues;
+        this.changes = changes;
         this.notify = notify;
         this.questions = questions;
         this.tasks = tasks;
@@ -347,6 +350,8 @@ public class WorkflowProductService {
         if (decision == LaunchDecision.GO || decision == LaunchDecision.GO_ORGANIC) {
             List<String> critical = issues.openCritical(p.getId());
             if (!critical.isEmpty()) throw ErpException.unprocessable("CRITICAL_ISSUES_OPEN", "Critical issues are still open: " + String.join(", ", critical));
+            List<String> unfinished = changes.unfinishedCritical(p.getId());
+            if (!unfinished.isEmpty()) throw ErpException.unprocessable("CRITICAL_CHANGES_OPEN", "Critical changes are not carried through yet: " + String.join(", ", unfinished));
         }
         p.decideLaunch(decision, reason, reviewDate, me.getUserId(), clock.instant());
         notify.product("LAUNCH_" + decision, p, notify.members(p.getCompanyId(), m -> true), reason);

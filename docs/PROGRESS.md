@@ -136,6 +136,14 @@ Mô hình của cửa hàng: tự sản xuất (thêu tên theo yêu cầu), đ�
 
 **Việc chủ shop cần làm để chạy thật:** (a) trong Dev Dashboard, app "Company ERP" phải có thêm scope `read_merchant_managed_fulfillment_orders, write_merchant_managed_fulfillment_orders` (phát hành version mới); (b) trong ERP, trang cửa hàng hiện banner "Cấp quyền mới" → bấm và duyệt trên Shopify; (c) có địa chỉ public cố định (bước 4).
 
+## Thay đổi sau bàn giao (2026-12-26)
+
+SYS-05 bước 9, tại **Vận hành → Thay đổi** hoặc trong phiếu sản phẩm. Phòng sở hữu dữ liệu ghi giá trị cũ → mới, ngày áp dụng, phiên bản. Hệ thống tự liệt kê mọi phòng đang dùng (đã nhận bàn giao hoặc có việc trên sản phẩm); phòng nào cũng phải được đánh giá Có / Cần kiểm tra / Không.
+
+- Người khác duyệt thì các phòng mới được báo. Mỗi phòng bị ảnh hưởng nhận một việc `REPAIR`, đi qua QC và duyệt như mọi việc.
+- Đổi giá, hoặc thay đổi chạm checkout / quảng cáo đang chạy, là nghiêm trọng: việc P1, báo giám đốc, chưa cập nhật xong thì không quyết định bán được (quy tắc chặn này tự thêm, SOP không ghi).
+- **Không tự làm:** không sửa giá trên Shopify, không hủy quyết định bán đã có, không đặt lại các mục C3 đã đạt. PR-SYS05-02 (AI phân tích tác động) được thay bằng danh sách tự liệt kê; danh mục asset F12 chưa có trong hệ thống.
+
 ## Thông báo trong ERP (2026-12-26)
 
 Chuông trên thanh đầu trang: số chưa đọc, danh sách, bấm vào mở đúng việc / sản phẩm. Kiểm tra tin mới mỗi 30 giây khi tab đang hiện; có tin thì báo và làm mới các màn hình Vận hành.
@@ -154,7 +162,7 @@ Thêm **Vận hành › Điều phối / Bàn giao / Sự cố** và mục **C3 
 - **Điều phối:** ma trận phòng chờ phòng, danh sách cần xử lý (ai, lý do, hạn), tiến độ sản phẩm, tải theo phòng và theo người.
 - **Khác với SOP:** H11 (Website → Fulfillment) dùng được kèm cảnh báo, dù SYS-05 ghi BLOCKED (CF-07). Không cho ra mắt khi sản phẩm còn lỗi nghiêm trọng.
 
-**Chưa có:** thông báo thay đổi sau bàn giao (SYS-05 bước 9), KPI / SLA, nhập dữ liệu từ Excel.
+**Chưa có:** KPI / SLA, nhập dữ liệu từ Excel.
 
 ## Quy trình vận hành — đợt 1 (2026-12-15)
 

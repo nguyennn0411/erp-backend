@@ -26,6 +26,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.company.erp.modules.workflow.application.CoordinationService;
+import com.company.erp.modules.workflow.application.ChangeService;
 import com.company.erp.modules.workflow.application.HandoffService;
 import com.company.erp.modules.workflow.application.IssueService;
 import com.company.erp.modules.workflow.application.IssueService.IssueView;
@@ -55,6 +56,9 @@ import com.company.erp.modules.workflow.domain.Escalation;
 import com.company.erp.modules.workflow.domain.HandoffCode;
 import com.company.erp.modules.workflow.domain.LaunchDecision;
 import com.company.erp.modules.workflow.domain.Severity;
+import com.company.erp.modules.workflow.domain.Change;
+import com.company.erp.modules.workflow.domain.ChangeImpact;
+import com.company.erp.modules.workflow.domain.ChangeKind;
 import com.company.erp.modules.workflow.domain.Department;
 import com.company.erp.modules.workflow.domain.RoleCode;
 import com.company.erp.modules.workflow.domain.TaskStatus;
@@ -119,6 +123,14 @@ class WorkflowController {
     record EscalateRequest(@NotNull Escalation level, @NotBlank @Size(max = 1000) String reason) {
     }
 
+    record PartyRequest(@NotNull Department department, @NotNull ChangeImpact impact, @NotBlank @Size(max = 1000) String note, UUID assigneeId, LocalDate deadline) {
+    }
+
+    record ChangeRequest(@NotNull Department sourceDepartment, @NotNull ChangeKind kind, @NotBlank @Size(max = 1000) String description,
+            @NotBlank @Size(max = 500) String oldValue, @NotBlank @Size(max = 500) String newValue, @NotNull LocalDate effectiveDate,
+            @NotBlank @Size(max = 50) String versionRef, @Size(max = 1000) String link, boolean liveImpact, @NotNull @Size(min = 1, max = 7) List<@NotNull @Valid PartyRequest> parties) {
+    }
+
     record HandoffRequest(@NotNull HandoffCode code, @NotNull Department toDepartment, @NotNull UUID receiverId, @Size(max = 1000) String link,
             @NotBlank @Size(max = 300) String quantity, @NotBlank @Size(max = 1000) String limitations, LocalDate dueDate, Boolean packageComplete) {
     }
@@ -163,15 +175,17 @@ class WorkflowController {
     private final WorkflowProductService products;
     private final WorkflowTaskService tasks;
     private final HandoffService handoffs;
+    private final ChangeService changes;
     private final IssueService issues;
     private final CoordinationService coordination;
 
-    WorkflowController(TeamService team, WorkflowProductService products, WorkflowTaskService tasks, HandoffService handoffs, IssueService issues,
+    WorkflowController(TeamService team, WorkflowProductService products, WorkflowTaskService tasks, HandoffService handoffs, ChangeService changes, IssueService issues,
             CoordinationService coordination) {
         this.team = team;
         this.products = products;
         this.tasks = tasks;
         this.handoffs = handoffs;
+        this.changes = changes;
         this.issues = issues;
         this.coordination = coordination;
     }
@@ -359,6 +373,40 @@ class WorkflowController {
     @PostMapping("/handoffs/{id}/withdraw")
     HandoffService.HandoffView withdraw(@PathVariable UUID id) {
         return handoffs.withdraw(id);
+    }
+
+    // ---------------------------------------------------------------- changes after a hand-off
+
+    @GetMapping("/changes")
+    List<ChangeService.ChangeView> changes(@RequestParam(required = false) UUID productId) {
+        return changes.list(productId);
+    }
+
+    @GetMapping("/products/{id}/users")
+    List<ChangeService.User> users(@PathVariable UUID id, @RequestParam Department source) {
+        return changes.users(id, source);
+    }
+
+    @PostMapping("/products/{id}/changes")
+    @ResponseStatus(HttpStatus.CREATED)
+    ChangeService.ChangeView propose(@PathVariable UUID id, @Valid @RequestBody ChangeRequest r) {
+        return changes.propose(id, r.sourceDepartment(), new Change.Content(r.kind(), r.description(), r.oldValue(), r.newValue(), r.effectiveDate(), r.versionRef(), r.link(),
+                r.liveImpact()), r.parties().stream().map(p -> new ChangeService.PartyCommand(p.department(), p.impact(), p.note(), p.assigneeId(), p.deadline())).toList());
+    }
+
+    @PostMapping("/changes/{id}/approve")
+    ChangeService.ChangeView approveChange(@PathVariable UUID id) {
+        return changes.approve(id);
+    }
+
+    @PostMapping("/changes/{id}/reject")
+    ChangeService.ChangeView rejectChange(@PathVariable UUID id, @Valid @RequestBody ReasonRequest r) {
+        return changes.reject(id, r.reason());
+    }
+
+    @PostMapping("/changes/{id}/withdraw")
+    ChangeService.ChangeView withdrawChange(@PathVariable UUID id) {
+        return changes.withdraw(id);
     }
 
     // ---------------------------------------------------------------- issues
