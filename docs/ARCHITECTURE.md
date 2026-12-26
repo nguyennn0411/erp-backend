@@ -130,4 +130,7 @@ Docker Compose (profiles `app`, `proxy`, `monitoring`, `storage`), Caddy HTTPS +
 - **Hai lớp quyền:** `workflow:read/update/manage` quyết định vào được màn hình nào; `wf_team_members` (vị trí, được QC, được duyệt) quyết định ai được kiểm việc nào.
 - Máy trạng thái nằm trong `WorkflowTask` / `WorkflowProduct`; quy tắc liên đối tượng ở service; những gì DB giữ được có thêm CHECK. Thao tác trên việc khóa dòng việc, thay đổi C2 và tạo việc khóa dòng sản phẩm.
 - API trả `actions` cho từng việc theo người đang xem; giao diện chỉ hiện đúng các nút đó và server kiểm tra lại khi thực hiện.
+- **Bàn giao** khóa dòng việc trước khi gửi / nhận nên hai phòng xác nhận cùng lúc vẫn chỉ đóng việc một lần. Bản hiện tại của một phòng = lần gửi (`attempt`) lớn nhất theo việc + mã + phòng nhận.
+- **Sự cố** chặn ở một chỗ (`IssueService.blocking`): gửi QC, QC, duyệt và nhận bàn giao đều hỏi nó. C3 đổi trạng thái thì `WorkflowProduct.c3Changed` tự hủy phê duyệt không còn đủ điều kiện.
+- Trang Điều phối (`CoordinationService`) tính trực tiếp từ dữ liệu, không có bảng tổng hợp.
 - Hạn chót là ngày lịch theo múi giờ công ty.

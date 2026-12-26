@@ -30,6 +30,7 @@ _Cập nhật: Phase 3. Schema do Flyway sở hữu (`src/main/resources/db/migr
 | V17 | `V17__inventory_procurement.sql` | `document_sequences`, `product_categories`, `product_brands` (+ `products.category_id/brand_id`, `product_variants.unit`), `warehouses`, `inventory_balances`, `stock_documents`, `stock_document_lines`, `stock_movements` (+ trigger chặn UPDATE), `stock_reservations`, `fulfillments`, `fulfillment_lines`, `suppliers`, `supplier_products`, `purchase_requests`, `purchase_request_lines`, `purchase_orders`, `purchase_order_lines`, `purchase_receipts`, `purchase_payments`, `supplier_reviews` |
 | V18 | `V18__inventory_procurement_permissions.sql` | 25 quyền Phase 4 + gán vai trò hệ thống, vai trò mới PURCHASER cho công ty hiện có |
 | V20 | `V20__operations_workflow.sql` | `wf_team_members`, `wf_products`, `wf_c2_items`, `wf_questions`, `wf_tasks`, `wf_qc_logs` (trigger chặn UPDATE); CHECK giữ các quy tắc tự QC / tự duyệt, lý do kẹt, link kết quả, kết quả QC theo số lỗi; 3 quyền `workflow:*`, vai trò OPERATIONS_MANAGER, OPERATIONS_STAFF |
+| V21 | `V21__workflow_coordination.sql` | `wf_handoffs`, `wf_issues`, `wf_c3_items`; `wf_products` thêm người gửi / duyệt C3 và quyết định ra mắt (thay `c3_evidence`); CHECK: cờ đăng web / chạy Ads theo quyết định; không thêm quyền |
 | V19 | `V19__order_fulfillment.sql` | `orders.note/shipping_name/shipping_phone/shipping_address (jsonb)/shipping_method`, `order_items.custom_attributes (jsonb)`, `stores.handling_days`, bảng `order_work`, `fulfillments` (kho / chứng từ có thể null, `tracking_url`, `notify_customer`, `shopify_status`, `shopify_fulfillment_id`, `request_id` unique/công ty), `sync_jobs.reference_id` + loại FULFILL, 3 quyền `fulfillment:*`, vai trò FULFILLMENT_STAFF |
 
 ## Bảng
@@ -125,7 +126,7 @@ Từ V5, mọi bảng theo công ty có `UNIQUE (company_id, id)` và bảng con
 - Khi tạo công ty: 16 vai trò hệ thống (thêm PURCHASER, FULFILLMENT_STAFF, OPERATIONS_MANAGER, OPERATIONS_STAFF) + membership Owner (cùng transaction).
 
 ## Kiểm thử migration
-`MigrationIT` (Testcontainers PostgreSQL 18 sạch): tất cả migration V1–V20 SUCCESS, không pending, catalog 116 quyền, audit append-only, trigger cô lập tenant, CHECK email lowercase. Hibernate `validate` khớp schema khi context khởi động.
+`MigrationIT` (Testcontainers PostgreSQL 18 sạch): tất cả migration V1–V21 SUCCESS, không pending, catalog 116 quyền, audit append-only, trigger cô lập tenant, CHECK email lowercase. Hibernate `validate` khớp schema khi context khởi động.
 
 ## Sao lưu
 `infrastructure/backup/backup.ps1` (`pg_dump -Fc`) và `restore.ps1`. Luôn sao lưu `ERP_ENCRYPTION_KEY` cùng bản dump.

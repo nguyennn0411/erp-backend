@@ -20,11 +20,18 @@ import com.company.erp.modules.workflow.application.WorkflowTaskService.TaskView
 import com.company.erp.modules.workflow.domain.C2Gate;
 import com.company.erp.modules.workflow.domain.C2Item;
 import com.company.erp.modules.workflow.domain.C2Status;
+import com.company.erp.modules.workflow.domain.C3Code;
+import com.company.erp.modules.workflow.domain.C3Item;
+import com.company.erp.modules.workflow.domain.C3Status;
+import com.company.erp.modules.workflow.domain.LaunchDecision;
 import com.company.erp.modules.workflow.domain.Question;
+import com.company.erp.modules.workflow.domain.RoleCode;
 import com.company.erp.modules.workflow.domain.TaskStatus;
+import com.company.erp.modules.workflow.domain.TeamMember;
 import com.company.erp.modules.workflow.domain.WorkflowProduct;
 import com.company.erp.modules.workflow.domain.WorkflowTask;
 import com.company.erp.modules.workflow.repository.C2ItemRepository;
+import com.company.erp.modules.workflow.repository.C3ItemRepository;
 import com.company.erp.modules.workflow.repository.QuestionRepository;
 import com.company.erp.modules.workflow.repository.WorkflowProductRepository;
 import com.company.erp.modules.workflow.repository.WorkflowTaskRepository;
@@ -35,7 +42,9 @@ import com.company.erp.shared.security.CurrentUser;
 
 /**
  * Products of the operations pipeline and their C2 hand-off gate (F01 tab 06): complete only with all 13 items, at least one
- * real SKU, no open question, and the approval of someone other than the person who submitted it.
+ * real SKU, no open question, and the approval of someone other than the person who submitted it. The C3 Go-Live gate (F27
+ * tabs 05 / 06, SYS-06) follows: every department confirms its own items with evidence, web and ads are approved separately,
+ * and the director decides GO / GO_ORGANIC / HOLD / NO_GO.
  */
 @Service
 public class WorkflowProductService {
@@ -44,12 +53,15 @@ public class WorkflowProductService {
     private static final int SKU_ITEM = 3;
     /** C2-09 selling price and C2-13 go-ahead belong to management. */
     private static final Set<Integer> MANAGEMENT_ITEMS = Set.of(9, 13);
+    /** Forms a Go-Live item may point to (F27 list "C3 Evidence"). */
+    private static final Set<String> EVIDENCE_FORMS = Set.of("F04", "F06", "F07", "F08", "F12", "F13", "F14", "F16", "F17", "F18", "F19", "F20", "F21",
+            "F23", "F26", "F27");
 
     public record ProductCommand(String code, String name, UUID erpProductId, UUID ownerUserId, LocalDate targetLaunch, String note, Long version) {
     }
 
     public record ProductRow(UUID id, String code, String name, String ownerName, LocalDate targetLaunch, String c2Status, int c2Ok,
-            int openQuestions, String stage, int tasks, int done, int blocked, int overdue) {
+            int openQuestions, String stage, int tasks, int done, int blocked, int overdue, int c3Ok, String launchDecision) {
     }
 
     public record ItemView(int itemNo, String status, String note, String updatedByName, Instant updatedAt, boolean editable) {
@@ -59,15 +71,28 @@ public class WorkflowProductService {
             String answeredByName, Instant answeredAt) {
     }
 
+    public record C3ItemView(String code, String department, String status, String evidenceForm, String evidence, String note, String checkedByName,
+            Instant checkedAt, boolean editable) {
+    }
+
+    /** {@code webReady} / {@code adsReady}: the items allow the approval. {@code criticalIssues} keep the product from being launched. */
+    public record C3View(List<C3ItemView> items, boolean webReady, boolean adsReady, List<String> criticalIssues, String preparedByName, Instant preparedAt,
+            String webApprovedByName, Instant webApprovedAt, String adsApprovedByName, Instant adsApprovedAt, String decision, String reason,
+            LocalDate reviewDate, String decidedByName, Instant decidedAt, boolean canSubmit, boolean canApproveWeb, boolean canApproveAds,
+            boolean canDecide) {
+    }
+
     /** {@code missing}: codes of what still keeps C2 from being submitted. */
     public record ProductDetail(ProductRow product, UUID erpProductId, String erpProductName, int skuCount, UUID ownerUserId, String note,
             List<ItemView> items, List<QuestionView> questions, List<String> missing, String submittedByName, Instant submittedAt,
-            String approvedByName, Instant approvedAt, boolean webEligible, boolean adsEligible, String c3Evidence, List<TaskView> tasks,
-            boolean canSubmit, boolean canApprove, boolean canReopen, boolean canGoLive, long version) {
+            String approvedByName, Instant approvedAt, boolean webEligible, boolean adsEligible, C3View c3, List<TaskView> tasks,
+            boolean canSubmit, boolean canApprove, boolean canReopen, long version) {
     }
 
     private final WorkflowProductRepository products;
     private final C2ItemRepository items;
+    private final C3ItemRepository c3Items;
+    private final IssueService issues;
     private final QuestionRepository questions;
     private final WorkflowTaskRepository tasks;
     private final WorkflowTaskService taskService;
@@ -77,11 +102,13 @@ public class WorkflowProductService {
     private final AuditPublisher audit;
     private final Clock clock;
 
-    public WorkflowProductService(WorkflowProductRepository products, C2ItemRepository items, QuestionRepository questions,
-            WorkflowTaskRepository tasks, WorkflowTaskService taskService, TeamService team, ProductCatalog catalog, AccessControl access,
+    public WorkflowProductService(WorkflowProductRepository products, C2ItemRepository items, C3ItemRepository c3Items, IssueService issues,
+            QuestionRepository questions, WorkflowTaskRepository tasks, WorkflowTaskService taskService, TeamService team, ProductCatalog catalog, AccessControl access,
             AuditPublisher audit, Clock clock) {
         this.products = products;
         this.items = items;
+        this.c3Items = c3Items;
+        this.issues = issues;
         this.questions = questions;
         this.tasks = tasks;
         this.taskService = taskService;
@@ -233,16 +260,133 @@ public class WorkflowProductService {
         return detail(p);
     }
 
-    /** Interim Go-Live confirmation (the result of the F27 C3 check) until that check has its own screen. */
+    // ---------------------------------------------------------------- C3 Go-Live
+
+    /** A department confirms its own item; an approver may set any. Approvals the new state no longer supports fall. */
     @Transactional
-    public ProductDetail goLive(UUID id, boolean web, boolean ads, String evidence) {
+    public ProductDetail setC3Item(UUID id, C3Code code, C3Status status, String form, String evidence, String note) {
+        access.require("workflow:update");
+        WorkflowProduct p = lock(id);
+        TeamMember me = team.requireMember(p.getCompanyId());
+        if (!mayConfirm(code, me)) throw ErpException.forbidden("C3_WRONG_DEPARTMENT", "Only the responsible department or an approver can confirm this item");
+        if (!p.c2Complete()) throw ErpException.unprocessable("C2_NOT_COMPLETE", "C2 must be complete first");
+        if (status == C3Status.NA && !code.mayBeNa()) throw ErpException.badRequest("C3_NA_NOT_ALLOWED", "Only W2 and W4 can be N/A");
+        if (status == C3Status.PASS && (form == null || !EVIDENCE_FORMS.contains(form) || evidence == null || evidence.isBlank())) {
+            throw ErpException.badRequest("PASS_NO_EVIDENCE", "A passed item needs the form and the link or row that proves it");
+        }
+        if ((status == C3Status.FAIL || status == C3Status.NA) && (note == null || note.isBlank())) {
+            throw ErpException.badRequest("NOTE_REQUIRED", "Explain why");
+        }
+        Map<C3Code, C3Item> list = c3(p);
+        C3Item item = list.computeIfAbsent(code, c -> new C3Item(p.getCompanyId(), p.getId(), c));
+        item.set(status, form, evidence, note, me.getUserId(), clock.instant());
+        c3Items.saveAndFlush(item);
+        LaunchDecision before = p.getLaunchDecision();
+        p.c3Changed(C3Code.complete(c -> status(list, c), false), C3Code.complete(c -> status(list, c), true));
+        products.saveAndFlush(p);
+        record("c3_item_set", p, "C3 %s of %s: %s".formatted(code, p.getCode(), status), Map.of("item", code.name(), "to", status.name()));
+        if (before != p.getLaunchDecision()) {
+            record("launch_revoked", p, "Launch decision of " + p.getCode() + " fell from " + before + " because " + code + " no longer passes",
+                    Map.of("from", before.name(), "to", p.getLaunchDecision() == null ? "NONE" : p.getLaunchDecision().name()));
+        }
+        return detail(p);
+    }
+
+    /** Asks for approval; whoever does cannot approve or decide the launch. */
+    @Transactional
+    public ProductDetail submitC3(UUID id) {
+        access.require("workflow:update");
+        WorkflowProduct p = lock(id);
+        team.requireMember(p.getCompanyId());
+        requireC3(p, false);
+        p.submitC3(CurrentUser.id(), clock.instant());
+        return savedC3("c3_submitted", p, Map.of());
+    }
+
+    @Transactional
+    public ProductDetail approveC3(UUID id, boolean ads) {
         access.require("workflow:update");
         WorkflowProduct p = lock(id);
         team.requireApprover(p.getCompanyId());
-        p.goLive(web, ads, evidence);
+        requireC3(p, ads);
+        if (ads) p.approveAds(CurrentUser.id(), clock.instant());
+        else p.approveWeb(CurrentUser.id(), clock.instant());
+        return savedC3(ads ? "ads_approved" : "web_approved", p, Map.of());
+    }
+
+    @Transactional
+    public ProductDetail decideLaunch(UUID id, LaunchDecision decision, String reason, LocalDate reviewDate) {
+        access.require("workflow:update");
+        WorkflowProduct p = lock(id);
+        TeamMember me = team.requireApprover(p.getCompanyId());
+        if (!mayDecideLaunch(p.getCompanyId(), me)) throw ErpException.forbidden("DIRECTOR_REQUIRED", "The director decides about the launch");
+        if (!p.c2Complete()) throw ErpException.unprocessable("C2_NOT_COMPLETE", "C2 must be complete first");
+        if (reason == null || reason.isBlank()) throw ErpException.badRequest("REASON_REQUIRED", "A reason is required");
+        if (decision == LaunchDecision.HOLD && (reviewDate == null || reviewDate.isBefore(team.today(p.getCompanyId())))) {
+            throw ErpException.badRequest("REVIEW_DATE_REQUIRED", "Say when the decision is reviewed");
+        }
+        if (decision == LaunchDecision.GO || decision == LaunchDecision.GO_ORGANIC) {
+            List<String> critical = issues.openCritical(p.getId());
+            if (!critical.isEmpty()) throw ErpException.unprocessable("CRITICAL_ISSUES_OPEN", "Critical issues are still open: " + String.join(", ", critical));
+        }
+        p.decideLaunch(decision, reason, reviewDate, me.getUserId(), clock.instant());
+        return savedC3("launch_decided", p, Map.of("decision", decision.name(), "reason", reason.trim()));
+    }
+
+    private ProductDetail savedC3(String action, WorkflowProduct p, Map<String, Object> details) {
         products.saveAndFlush(p);
-        record("go_live_set", p, "Go-Live of " + p.getCode(), Map.of("web", web, "ads", ads));
+        record(action, p, p.getCode() + ": " + action.replace('_', ' '), details);
         return detail(p);
+    }
+
+    private void requireC3(WorkflowProduct p, boolean ads) {
+        Map<C3Code, C3Item> list = c3(p);
+        if (!C3Code.complete(c -> status(list, c), ads)) {
+            throw ErpException.unprocessable(ads ? "ADS_APPROVED_NOT_ELIGIBLE" : "PUBLISH_APPROVED_NOT_ELIGIBLE", ads ? "All 19 items must pass first" : "Items M1 to W4 must pass first");
+        }
+    }
+
+    private Map<C3Code, C3Item> c3(WorkflowProduct p) {
+        Map<C3Code, C3Item> m = new java.util.EnumMap<>(C3Code.class);
+        c3Items.findByProductId(p.getId()).forEach(i -> m.put(i.getItemCode(), i));
+        return m;
+    }
+
+    private static C3Status status(Map<C3Code, C3Item> list, C3Code c) {
+        return list.containsKey(c) ? list.get(c).getStatus() : C3Status.PENDING;
+    }
+
+    private static boolean mayConfirm(C3Code code, TeamMember me) {
+        return me.mayApprove() || code.department() != null && code.department() == me.getDepartment();
+    }
+
+    /** The director; any approver when the team has no director who can approve. */
+    private boolean mayDecideLaunch(UUID companyId, TeamMember me) {
+        return me.mayApprove() && (me.getRoleCode() == RoleCode.GD
+                || team.index(companyId).values().stream().noneMatch(m -> m.getRoleCode() == RoleCode.GD && m.mayApprove()));
+    }
+
+    private C3View c3View(WorkflowProduct p, TeamMember me) {
+        Map<C3Code, C3Item> list = c3(p);
+        boolean member = me != null && me.isActive() && access.has("workflow:update") && p.c2Complete();
+        boolean independent = member && p.getC3PreparedAt() != null && !me.getUserId().equals(p.getC3PreparedBy());
+        boolean web = C3Code.complete(c -> status(list, c), false);
+        boolean ads = C3Code.complete(c -> status(list, c), true);
+        List<UUID> people = new ArrayList<>(Arrays.asList(p.getC3PreparedBy(), p.getWebApprovedBy(), p.getAdsApprovedBy(), p.getLaunchDecidedBy()));
+        list.values().forEach(i -> people.add(i.getCheckedBy()));
+        Map<UUID, String> names = team.names(p.getCompanyId(), people);
+        return new C3View(Arrays.stream(C3Code.values()).map(c -> {
+            C3Item i = list.get(c);
+            return new C3ItemView(c.name(), c.department() == null ? null : c.department().name(), status(list, c).name(), i == null ? null : i.getEvidenceForm(),
+                    i == null ? null : i.getEvidence(), i == null ? null : i.getNote(), i == null ? null : name(names, i.getCheckedBy()),
+                    i == null ? null : i.getCheckedAt(), member && mayConfirm(c, me));
+        }).toList(), web, ads, issues.openCritical(p.getId()), name(names, p.getC3PreparedBy()), p.getC3PreparedAt(), name(names, p.getWebApprovedBy()),
+                p.getWebApprovedAt(), name(names, p.getAdsApprovedBy()), p.getAdsApprovedAt(),
+                p.getLaunchDecision() == null ? null : p.getLaunchDecision().name(), p.getLaunchReason(), p.getLaunchReviewDate(),
+                name(names, p.getLaunchDecidedBy()), p.getLaunchDecidedAt(), member && web && p.getC3PreparedAt() == null,
+                independent && me.mayApprove() && web && p.getWebApprovedAt() == null,
+                independent && me.mayApprove() && ads && p.getWebApprovedAt() != null && p.getAdsApprovedAt() == null,
+                member && mayDecideLaunch(p.getCompanyId(), me));
     }
 
     // ----------------------------------------------------------------
@@ -281,11 +425,13 @@ public class WorkflowProductService {
         audit.record("workflow_product." + action, "workflow_product", p.getId(), summary, details);
     }
 
-    private List<ProductRow> rows(UUID companyId, List<WorkflowProduct> list) {
+    List<ProductRow> rows(UUID companyId, List<WorkflowProduct> list) {
         if (list.isEmpty()) return List.of();
         Set<UUID> ids = list.stream().map(WorkflowProduct::getId).collect(Collectors.toSet());
         Map<UUID, Long> ok = items.findByProductIdIn(ids).stream().filter(i -> i.getStatus() != C2Status.MISSING)
                 .collect(Collectors.groupingBy(C2Item::getProductId, Collectors.counting()));
+        Map<UUID, Long> live = c3Items.findByProductIdIn(ids).stream().filter(i -> i.getStatus() == C3Status.PASS || i.getStatus() == C3Status.NA)
+                .collect(Collectors.groupingBy(C3Item::getProductId, Collectors.counting()));
         Map<UUID, Long> open = questions.findByProductIdInAndAnsweredAtIsNull(ids).stream()
                 .collect(Collectors.groupingBy(Question::getProductId, Collectors.counting()));
         Map<UUID, List<WorkflowTask>> work = tasks.findByCompanyIdAndProductIdIn(companyId, ids).stream()
@@ -298,7 +444,8 @@ public class WorkflowProductService {
                     p.getTargetLaunch(), p.getC2Status().name(), ok.getOrDefault(p.getId(), 0L).intValue(), open.getOrDefault(p.getId(), 0L).intValue(),
                     p.stage(), ts.size(), (int) ts.stream().filter(t -> t.getStatus() == TaskStatus.DONE).count(),
                     (int) ts.stream().filter(t -> t.getStatus() == TaskStatus.BLOCKED).count(),
-                    (int) ts.stream().filter(t -> t.getStatus() != TaskStatus.DONE && t.getDeadline().isBefore(today)).count());
+                    (int) ts.stream().filter(t -> t.getStatus() != TaskStatus.DONE && t.getDeadline().isBefore(today)).count(),
+                    live.getOrDefault(p.getId(), 0L).intValue(), p.getLaunchDecision() == null ? null : p.getLaunchDecision().name());
         }).toList();
     }
 
@@ -324,11 +471,11 @@ public class WorkflowProductService {
                 qs.stream().map(q -> new QuestionView(q.getId(), q.getQuestion(), q.getAskedTo(), name(names, q.getAskedBy()), q.getAskedAt(),
                         q.getAnswer(), name(names, q.getAnsweredBy()), q.getAnsweredAt())).toList(),
                 missing, name(names, p.getC2SubmittedBy()), p.getC2SubmittedAt(), name(names, p.getC2ApprovedBy()), p.getC2ApprovedAt(),
-                p.isWebEligible(), p.isAdsEligible(), p.getC3Evidence(),
+                p.isWebEligible(), p.isAdsEligible(), c3View(p, me),
                 taskService.views(companyId, tasks.findByCompanyIdAndProductIdOrderByNumberAsc(companyId, p.getId())),
                 member && p.getC2Status() == C2Gate.PENDING && missing.isEmpty(),
                 approver && p.getC2Status() == C2Gate.SUBMITTED && !CurrentUser.id().equals(p.getC2SubmittedBy()),
-                approver && p.getC2Status() != C2Gate.PENDING, approver && locked, p.getVersion() == null ? 0 : p.getVersion());
+                approver && p.getC2Status() != C2Gate.PENDING, p.getVersion() == null ? 0 : p.getVersion());
     }
 
     private static String name(Map<UUID, String> names, UUID id) {

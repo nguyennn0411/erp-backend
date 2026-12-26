@@ -314,9 +314,18 @@ Mã lỗi chung: `INVALID_STATUS` 422 (sai thứ tự trạng thái), `CONCURREN
 | PUT | `/products/{id}/c2/{1–13}` `{status, note}` | `workflow:update` + trong đội; mục 9, 13 cần quyền duyệt |
 | POST | `/products/{id}/questions`, `/questions/{id}/answer` | trong đội |
 | POST | `/products/{id}/c2/submit` · `approve` · `reopen {reason}` | trong đội · người duyệt khác người gửi · người duyệt |
-| PUT | `/products/{id}/go-live` `{web, ads, evidence}` | người duyệt |
+| PUT | `/products/{id}/c3/{M1…X2}` `{status, evidenceForm, evidence, note}` | phòng phụ trách hoặc người duyệt; X2 chỉ người duyệt |
+| POST | `/products/{id}/c3/submit` · `approve-web` · `approve-ads` | trong đội · người duyệt khác người gửi |
+| POST | `/products/{id}/launch` `{decision, reason, reviewDate}` | giám đốc (người duyệt nếu đội không có giám đốc) |
+| GET | `/overview` | `workflow:read` |
+| GET | `/handoffs?history&mine&taskId` | `workflow:read` |
+| POST | `/tasks/{id}/handoffs` · `/handoffs/{id}/withdraw` | người làm / người gửi hoặc `workflow:manage` |
+| POST | `/handoffs/{id}/receipt` `{accept, passedChecks, issues, comments}` | đúng người nhận |
+| GET · POST | `/issues?closed&taskId&mine` · `/issues` | đọc · trong đội |
+| POST | `/issues/{id}/start` · `repaired` · `recheck` · `escalate` · `wont-fix` | người sửa · người sửa · người khác · trong đội · người duyệt |
+| PUT | `/issues/{id}/owner` `{ownerId, dueDate}` | `workflow:manage` |
 | GET · POST · PUT | `/tasks[/{id}]` | đọc (`status, department, productId, personId, overdue, q`) · `workflow:manage` |
 | POST | `/tasks/{id}/start` · `submit` | người làm |
 | POST | `/tasks/{id}/block` · `unblock` · `cancel` | người làm hoặc `workflow:manage` · `workflow:manage` |
-| POST | `/tasks/{id}/qc` · `decision` · `receive` | người QC được giao · người duyệt · thành viên khác người làm |
+| POST | `/tasks/{id}/qc` · `decision` · `receive` | người QC được giao · người duyệt · thành viên khác người làm (chỉ khi chưa bàn giao cho phòng nào). Lỗi gửi trong `issues: [{errorCode, severity, description}]` |
 | GET | `/queue?all`, `/qc-logs` | `workflow:read` |

@@ -19,16 +19,25 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.company.erp.modules.workflow.application.IssueService.NewIssue;
 import com.company.erp.modules.workflow.domain.BlockedKind;
 import com.company.erp.modules.workflow.domain.Decision;
 import com.company.erp.modules.workflow.domain.Department;
+import com.company.erp.modules.workflow.domain.DetectedAt;
+import com.company.erp.modules.workflow.domain.Handoff;
+import com.company.erp.modules.workflow.domain.HandoffCode;
+import com.company.erp.modules.workflow.domain.HandoffStatus;
+import com.company.erp.modules.workflow.domain.Issue;
+import com.company.erp.modules.workflow.domain.IssueStatus;
 import com.company.erp.modules.workflow.domain.QcLevel;
 import com.company.erp.modules.workflow.domain.QcLog;
 import com.company.erp.modules.workflow.domain.QcResult;
+import com.company.erp.modules.workflow.domain.Severity;
 import com.company.erp.modules.workflow.domain.TaskStatus;
 import com.company.erp.modules.workflow.domain.TeamMember;
 import com.company.erp.modules.workflow.domain.WorkflowProduct;
 import com.company.erp.modules.workflow.domain.WorkflowTask;
+import com.company.erp.modules.workflow.repository.HandoffRepository;
 import com.company.erp.modules.workflow.repository.QcLogRepository;
 import com.company.erp.modules.workflow.repository.WorkflowProductRepository;
 import com.company.erp.modules.workflow.repository.WorkflowTaskRepository;
@@ -46,6 +55,7 @@ import com.company.erp.shared.security.CurrentUser;
  * released automatically); a task cannot start before the one it depends on is approved;</li>
  * <li>nobody reviews, approves or accepts their own work; reviewers and approvers need the matching team right;</li>
  * <li>an output needs a link, a version and a passed self-check before QC, a passed QC before approval;</li>
+ * <li>errors become issues; nothing passes while a critical or major one is open;</li>
  * <li>publishing / launching ads needs the Go-Live confirmation of the product.</li>
  * </ul>
  */
@@ -85,23 +95,36 @@ public class WorkflowTaskService {
     public record SubmitCommand(String outputLink, String outputVersion, String checklist, int critical, int major, int minor, String comments) {
     }
 
-    public record CheckCommand(int critical, int major, int minor, Decision decision, String checklist, String comments, String evidence) {
+    /** {@code issues}: the errors found; critical and major ones are never just counted. {@code minor}: small remarks that need no tracking. */
+    public record CheckCommand(int minor, Decision decision, String checklist, String comments, String evidence, List<NewIssue> issues) {
+    }
+
+    /** Error counts of a check: what it found plus critical and major issues that are still open. */
+    private record Counts(int critical, int major, int minor, List<String> texts) {
+
+        QcResult result() {
+            return QcResult.of(critical, major, minor);
+        }
     }
 
     private final WorkflowTaskRepository tasks;
     private final WorkflowProductRepository products;
     private final QcLogRepository logs;
+    private final HandoffRepository handoffs;
+    private final IssueService issues;
     private final TeamService team;
     private final DocumentNumbers numbers;
     private final AccessControl access;
     private final AuditPublisher audit;
     private final Clock clock;
 
-    public WorkflowTaskService(WorkflowTaskRepository tasks, WorkflowProductRepository products, QcLogRepository logs, TeamService team,
-            DocumentNumbers numbers, AccessControl access, AuditPublisher audit, Clock clock) {
+    public WorkflowTaskService(WorkflowTaskRepository tasks, WorkflowProductRepository products, QcLogRepository logs,
+            HandoffRepository handoffs, IssueService issues, TeamService team, DocumentNumbers numbers, AccessControl access, AuditPublisher audit, Clock clock) {
         this.tasks = tasks;
         this.products = products;
         this.logs = logs;
+        this.handoffs = handoffs;
+        this.issues = issues;
         this.team = team;
         this.numbers = numbers;
         this.access = access;
@@ -206,6 +229,9 @@ public class WorkflowTaskService {
         if (!waiting.isEmpty()) {
             throw ErpException.unprocessable("HAS_DEPENDENTS", "Other tasks wait for this one: " + String.join(", ", waiting));
         }
+        for (Handoff h : handoffs.findByTaskIdInOrderByAttemptAsc(Set.of(t.getId()))) {
+            if (h.getStatus() == HandoffStatus.SENT) h.withdraw();
+        }
         t.cancel(reason);
         tasks.saveAndFlush(t);
         record("cancelled", t, "Cancelled task " + t.getNumber(), Map.of("reason", reason.trim()));
@@ -234,8 +260,12 @@ public class WorkflowTaskService {
         if (c.critical() + c.major() > 0) {
             throw ErpException.unprocessable("SELF_QC_FAILED", "Fix the critical and major errors before sending the output to QC");
         }
+        List<String> broken = issues.blocking(t.getId()).stream().filter(i -> i.getStatus() != IssueStatus.READY_FOR_RECHECK).map(Issue::getNumber).toList();
+        if (!broken.isEmpty()) {
+            throw ErpException.unprocessable("ISSUES_NOT_REPAIRED", "Report the repair (root cause and fix) first: " + String.join(", ", broken));
+        }
         t.submit(c.outputLink(), c.outputVersion());
-        log(t, QcLevel.SELF_QC, new CheckCommand(0, 0, c.minor(), null, c.checklist(), c.comments(), null));
+        log(t, QcLevel.SELF_QC, new Counts(0, 0, c.minor(), List.of()), new CheckCommand(c.minor(), null, c.checklist(), c.comments(), null, List.of()));
         return saved("submitted", t, "Sent " + t.getNumber() + " " + t.getOutputVersion() + " to QC", Map.of("version", t.getOutputVersion()));
     }
 
@@ -285,8 +315,10 @@ public class WorkflowTaskService {
         }
         require(t, TaskStatus.QC_PENDING);
         if ("PASS".equals(t.getQcResult())) throw ErpException.unprocessable("INVALID_STATUS", "This version already passed QC");
-        QcResult result = check(c);
-        log(t, QcLevel.LEADER_QC, new CheckCommand(c.critical(), c.major(), c.minor(), null, c.checklist(), c.comments(), c.evidence()));
+        Counts counts = count(t, c);
+        QcResult result = counts.result();
+        UUID log = log(t, QcLevel.LEADER_QC, counts, new CheckCommand(c.minor(), null, c.checklist(), c.comments(), c.evidence(), c.issues()));
+        issues.raise(t, log, null, DetectedAt.LEADER_QC, found(c));
         if (result == QcResult.FAIL) t.sentBack(true);
         else t.qcPassed();
         return saved("qc_checked", t, "QC " + result.name() + " for " + t.getNumber(), Map.of("result", result.name()));
@@ -304,7 +336,8 @@ public class WorkflowTaskService {
         require(t, TaskStatus.QC_PENDING);
         if (!"PASS".equals(t.getQcResult())) throw ErpException.unprocessable("NO_QC_PASS", "The output has not passed QC yet");
         if (c.decision() == null) throw ErpException.badRequest("NO_DECISION", "A decision is required");
-        QcResult result = check(c);
+        Counts counts = count(t, c);
+        QcResult result = counts.result();
         if (c.decision() == Decision.APPROVED) {
             if (result == QcResult.FAIL) throw ErpException.unprocessable("APPROVED_WITH_CRITICAL_MAJOR", "Critical or major errors cannot be approved");
             requireC2(t);
@@ -312,7 +345,7 @@ public class WorkflowTaskService {
         } else {
             requireText(c.comments(), "NOTE_REQUIRED", "Explain the decision");
         }
-        log(t, QcLevel.APPROVAL, c);
+        issues.raise(t, log(t, QcLevel.APPROVAL, counts, c), null, DetectedAt.APPROVAL, found(c));
         switch (c.decision()) {
             case APPROVED -> t.approved(me.getUserId());
             case REVISION_REQUIRED, REJECTED -> t.sentBack(false);
@@ -323,7 +356,7 @@ public class WorkflowTaskService {
         return d;
     }
 
-    /** The person receiving the output confirms it (DONE) or sends it back. */
+    /** Internal acceptance of an output that goes to no other department: confirms it (DONE) or sends it back. */
     @Transactional
     public TaskDetail receive(UUID id, CheckCommand c) {
         access.require("workflow:update");
@@ -334,16 +367,56 @@ public class WorkflowTaskService {
         if (c.decision() != Decision.APPROVED && c.decision() != Decision.REVISION_REQUIRED) {
             throw ErpException.badRequest("NO_DECISION", "Accept the output or ask for a revision");
         }
-        QcResult result = check(c);
-        if (c.decision() == Decision.APPROVED && result == QcResult.FAIL) {
-            throw ErpException.unprocessable("APPROVED_WITH_CRITICAL_MAJOR", "Critical or major errors cannot be accepted");
+        if (!latest(handoffs.findByTaskIdInOrderByAttemptAsc(Set.of(t.getId()))).isEmpty()) {
+            throw ErpException.unprocessable("USE_HANDOFF", "The output was handed to other departments; each of them confirms its own receipt");
         }
-        if (c.decision() != Decision.APPROVED) requireText(c.comments(), "NOTE_REQUIRED", "Explain what has to change");
-        log(t, QcLevel.RECEIVER_ACCEPTANCE, c);
+        receipt(t, c, null);
         if (c.decision() == Decision.APPROVED) t.done(team.today(t.getCompanyId()));
         else t.sentBack(false);
         return saved("received", t, (c.decision() == Decision.APPROVED ? "Accepted " : "Returned ") + t.getNumber(),
                 Map.of("decision", c.decision().name()));
+    }
+
+    // ---------------------------------------------------------------- receipt of hand-offs (called by HandoffService)
+
+    /** Writes the F27 RECEIVER_ACCEPTANCE record and the issues found; returns the id of the record. */
+    UUID receipt(WorkflowTask t, CheckCommand c, UUID handoffId) {
+        Counts counts = count(t, c);
+        boolean fail = counts.result() == QcResult.FAIL;
+        if (c.decision() == Decision.APPROVED && fail) {
+            throw ErpException.unprocessable("APPROVED_WITH_CRITICAL_MAJOR", "Critical or major errors cannot be accepted");
+        }
+        if (c.decision() != Decision.APPROVED && !fail) {
+            if (handoffId != null) throw ErpException.badRequest("RETURN_NEEDS_ISSUE", "Report at least one critical or major error when returning a hand-off");
+            requireText(c.comments(), "NOTE_REQUIRED", "Explain what has to change");
+        }
+        UUID log = log(t, QcLevel.RECEIVER_ACCEPTANCE, counts, c);
+        issues.raise(t, log, handoffId, DetectedAt.HANDOFF, found(c));
+        return log;
+    }
+
+    /** DONE once every department the output went to has confirmed the current version. */
+    void closeIfHandedOver(WorkflowTask t) {
+        List<Handoff> last = latest(handoffs.findByTaskIdInOrderByAttemptAsc(Set.of(t.getId())));
+        if (last.isEmpty() || last.stream().anyMatch(h -> h.getStatus() != HandoffStatus.ACCEPTED)) return;
+        t.done(team.today(t.getCompanyId()));
+        tasks.saveAndFlush(t);
+        record("received", t, t.getNumber() + " accepted by every receiving department", Map.of("decision", Decision.APPROVED.name()));
+    }
+
+    /** Back to the sender; departments that already had this version get the repaired one again. */
+    void returnedByReceiver(WorkflowTask t) {
+        handoffs.findByTaskIdInOrderByAttemptAsc(Set.of(t.getId())).forEach(Handoff::supersede);
+        t.sentBack(false);
+        tasks.saveAndFlush(t);
+        record("received", t, "Returned " + t.getNumber(), Map.of("decision", Decision.REVISION_REQUIRED.name()));
+    }
+
+    /** The current attempt per receiving department (input ordered by attempt); withdrawn ones no longer count. */
+    static List<Handoff> latest(List<Handoff> list) {
+        Map<String, Handoff> last = new java.util.LinkedHashMap<>();
+        for (Handoff h : list) last.put(h.getTaskId() + "/" + h.getCode() + "/" + h.getToDepartment(), h);
+        return last.values().stream().filter(h -> h.getStatus() != HandoffStatus.WITHDRAWN).toList();
     }
 
     // ---------------------------------------------------------------- C2 gate (called by WorkflowProductService)
@@ -376,6 +449,9 @@ public class WorkflowTaskService {
                 t.getApproverId() == null ? t.getAssigneeId() : t.getApproverId())).distinct().toList());
         TeamMember me = team.index(companyId).get(CurrentUser.id());
         LocalDate today = team.today(companyId);
+        Set<UUID> approved = list.stream().filter(t -> t.getStatus() == TaskStatus.APPROVED).map(WorkflowTask::getId).collect(Collectors.toSet());
+        Set<UUID> handedOver = approved.isEmpty() ? Set.of()
+                : latest(handoffs.findByTaskIdInOrderByAttemptAsc(approved)).stream().map(Handoff::getTaskId).collect(Collectors.toSet());
         return list.stream().map(t -> {
             WorkflowProduct p = t.getProductId() == null ? null : ps.get(t.getProductId());
             WorkflowTask dep = t.getDependsOnId() == null ? null : deps.get(t.getDependsOnId());
@@ -387,14 +463,14 @@ public class WorkflowTaskService {
                     t.getStartDate(), t.getDeadline(), flag, t.getStatus().name(), t.getDependsOnId(), dep == null ? null : dep.getNumber(),
                     dep == null ? null : dep.getStatus().name(), t.getBlockedKind() == null ? null : t.getBlockedKind().name(), t.getBlockedReason(),
                     t.getOutputLink(), t.getOutputVersion(), t.getQcResult(), t.getRevisionCount(), t.getCompletedOn(),
-                    t.getCompletedOn() == null ? null : !t.getCompletedOn().isAfter(t.getDeadline()), t.getNotes(), actions(t, p, dep, me),
+                    t.getCompletedOn() == null ? null : !t.getCompletedOn().isAfter(t.getDeadline()), t.getNotes(), actions(t, p, dep, me, handedOver.contains(t.getId())),
                     t.getVersion() == null ? 0 : t.getVersion());
         }).toList();
     }
 
     // ---------------------------------------------------------------- rules
 
-    private List<String> actions(WorkflowTask t, WorkflowProduct p, WorkflowTask dep, TeamMember me) {
+    private List<String> actions(WorkflowTask t, WorkflowProduct p, WorkflowTask dep, TeamMember me, boolean handedOver) {
         List<String> out = new ArrayList<>();
         boolean manage = access.has("workflow:manage");
         boolean work = access.has("workflow:update") && me != null && me.isActive();
@@ -409,7 +485,8 @@ public class WorkflowTaskService {
         if (work && !mine && s == TaskStatus.QC_PENDING && !passed && t.getReviewerId().equals(me.getUserId()) && me.mayReview(t.getSopRef())) out.add("QC");
         if (work && !mine && s == TaskStatus.QC_PENDING && passed && me.mayApprove()
                 && (t.getApproverId() == null || t.getApproverId().equals(me.getUserId()))) out.add("APPROVE");
-        if (work && !mine && s == TaskStatus.APPROVED) out.add("RECEIVE");
+        if (work && (mine || manage) && s == TaskStatus.APPROVED && HandoffCode.existsFrom(t.getDepartment())) out.add("HANDOFF");
+        if (work && !mine && s == TaskStatus.APPROVED && !handedOver) out.add("RECEIVE");
         if (manage && s.active()) out.add("EDIT");
         if (manage && s != TaskStatus.DONE && s != TaskStatus.CANCELLED) out.add("CANCEL");
         return out;
@@ -521,11 +598,25 @@ public class WorkflowTaskService {
         }
     }
 
-    private static QcResult check(CheckCommand c) {
-        if (c.critical() < 0 || c.major() < 0 || c.minor() < 0) throw ErpException.badRequest("INVALID_QUANTITY", "Error counts cannot be negative");
-        QcResult r = QcResult.of(c.critical(), c.major(), c.minor());
-        if (r == QcResult.FAIL) requireText(c.comments(), "FAIL_NEEDS_COMMENT", "Describe the errors so they can be fixed");
-        return r;
+    private Counts count(WorkflowTask t, CheckCommand c) {
+        List<Issue> open = issues.blocking(t.getId());
+        List<String> unchecked = open.stream().filter(i -> i.getStatus() == IssueStatus.READY_FOR_RECHECK).map(Issue::getNumber).toList();
+        if (!unchecked.isEmpty()) throw ErpException.unprocessable("RECHECK_FIRST", "Recheck the repaired issues first: " + String.join(", ", unchecked));
+        List<NewIssue> found = found(c);
+        for (NewIssue n : found) {
+            if (n.errorCode() == null || n.severity() == null) throw ErpException.badRequest("MISSING_REQUIRED", "Error code and severity are required");
+            requireText(n.description(), "FAIL_NEEDS_COMMENT", "Describe the error so it can be fixed");
+        }
+        return new Counts(of(open, found, Severity.CRITICAL), of(open, found, Severity.MAJOR), c.minor() + of(List.of(), found, Severity.MINOR),
+                Stream.concat(found.stream().map(NewIssue::description), open.stream().map(i -> i.getNumber() + ": " + i.getDescription())).toList());
+    }
+
+    private static int of(List<Issue> open, List<NewIssue> found, Severity s) {
+        return (int) (open.stream().filter(i -> i.getSeverity() == s).count() + found.stream().filter(n -> n.severity() == s).count());
+    }
+
+    private static List<NewIssue> found(CheckCommand c) {
+        return c.issues() == null ? List.of() : c.issues();
     }
 
     private static void requireText(String s, String code, String message) {
@@ -546,10 +637,12 @@ public class WorkflowTaskService {
         return t;
     }
 
-    private void log(WorkflowTask t, QcLevel level, CheckCommand c) {
-        logs.save(new QcLog(numbers.nextDaily(t.getCompanyId(), "QCL", team.today(t.getCompanyId())), t, level,
-                logs.countByTaskIdAndLevel(t.getId(), level) + 1, CurrentUser.id(), c.critical(), c.major(), c.minor(), c.decision(),
-                c.checklist(), c.comments(), c.evidence(), clock.instant()));
+    private UUID log(WorkflowTask t, QcLevel level, Counts n, CheckCommand c) {
+        String comments = c.comments() == null || c.comments().isBlank() ? String.join("\n", n.texts()) : c.comments();
+        if (comments.length() > 2000) comments = comments.substring(0, 2000);
+        return logs.saveAndFlush(new QcLog(numbers.nextDaily(t.getCompanyId(), "QCL", team.today(t.getCompanyId())), t, level,
+                logs.countByTaskIdAndLevel(t.getId(), level) + 1, CurrentUser.id(), n.critical(), n.major(), n.minor(), c.decision(),
+                c.checklist(), comments, c.evidence(), clock.instant())).getId();
     }
 
     private TaskDetail saved(String action, WorkflowTask t, String summary, Map<String, Object> details) {

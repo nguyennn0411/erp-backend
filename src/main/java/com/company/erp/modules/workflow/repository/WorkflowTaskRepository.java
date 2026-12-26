@@ -31,6 +31,8 @@ public interface WorkflowTaskRepository extends JpaRepository<WorkflowTask, UUID
 
     List<WorkflowTask> findByCompanyIdAndStatusIn(UUID companyId, Collection<TaskStatus> statuses);
 
+    List<WorkflowTask> findByCompanyIdAndStatusAndCompletedOnGreaterThanEqual(UUID companyId, TaskStatus status, LocalDate since);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select t from WorkflowTask t where t.id = :id and t.companyId = :companyId")
     Optional<WorkflowTask> lock(@Param("id") UUID id, @Param("companyId") UUID companyId);

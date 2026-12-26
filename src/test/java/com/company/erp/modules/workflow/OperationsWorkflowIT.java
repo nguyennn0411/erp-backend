@@ -4,18 +4,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Instant;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.web.servlet.MvcResult;
-
-import com.company.erp.support.CompanyTest;
 
 import tools.jackson.databind.JsonNode;
 
@@ -23,102 +18,10 @@ import tools.jackson.databind.JsonNode;
  * The company's spreadsheet test cases (F01 tab 08, F26 tab 13, F27 tab 04) as behaviour: what the sheets flagged after the
  * fact (the "Sai" / "Thiếu" cases, ids in the comments) must now be refused. Real HTTP, database and permissions.
  */
-class OperationsWorkflowIT extends CompanyTest {
-
-    private static final String WF = "/api/v1/workflow";
+class OperationsWorkflowIT extends WorkflowTest {
 
     @Autowired
     JdbcTemplate jdbc;
-
-    private Member director;
-    private Member manager;
-    private Member rnd;
-    private Member content;
-    private Member designer;
-    private Member web;
-    private Member ads;
-
-    @BeforeEach
-    void setUpTeam() throws Exception {
-        clock.setNow(Instant.parse("2026-12-15T03:00:00Z"));
-        director = member("director", "CEO", "GD", "SYS", true, true);
-        manager = member("manager", "OPERATIONS_MANAGER", "QL", "SYS", true, true);
-        rnd = member("rnd", "OPERATIONS_STAFF", "RND", "RND", false, false);
-        content = member("content", "OPERATIONS_STAFF", "CT", "CNT", true, false);
-        designer = member("designer", "OPERATIONS_STAFF", "DES", "IMV", false, false);
-        web = member("web", "OPERATIONS_STAFF", "WEB", "WEB", false, false);
-        ads = member("ads", "OPERATIONS_STAFF", "ADS", "ADS", true, false);
-    }
-
-    // ---------------------------------------------------------------- helpers
-
-    private Member member(String name, String role, String position, String dept, boolean review, boolean approve) throws Exception {
-        Member m = addMember(name, List.of(companyRole(role)));
-        ok(owner.put(WF + "/team/" + m.userId(), Map.of("roleCode", position, "department", dept, "canReview", review, "canApprove", approve)));
-        return m;
-    }
-
-    private JsonNode ok(MvcResult r) throws Exception {
-        assertThat(status(r)).as(r.getResponse().getContentAsString()).isBetween(200, 201);
-        return body(r);
-    }
-
-    private void refused(MvcResult r, String code) throws Exception {
-        assertThat(code(r)).as(r.getResponse().getContentAsString()).isEqualTo(code);
-    }
-
-    private Map<String, Object> task(String dept, UUID product, Member assignee, Member reviewer) {
-        Map<String, Object> m = new HashMap<>(Map.of("department", dept, "name", "Việc " + dept, "sopRef", "SOP-" + dept, "taskType", "OTHER",
-                "priority", "P2", "assigneeId", assignee.userId(), "reviewerId", reviewer.userId(), "startDate", "2026-12-15",
-                "deadline", "2026-12-18"));
-        if (product != null) m.put("productId", product);
-        return m;
-    }
-
-    private static Map<String, Object> with(Map<String, Object> base, Object... kv) {
-        Map<String, Object> m = new HashMap<>(base);
-        for (int i = 0; i < kv.length; i += 2) m.put((String) kv[i], kv[i + 1]);
-        return m;
-    }
-
-    private String taskId(JsonNode detail) {
-        return detail.get("task").get("id").asString();
-    }
-
-    private String st(String taskId) throws Exception {
-        return ok(owner.get(WF + "/tasks/" + taskId)).get("task").get("status").asString();
-    }
-
-    private MvcResult act(Member m, String taskId, String action, Map<String, Object> body) throws Exception {
-        return m.client().post(WF + "/tasks/" + taskId + "/" + action, body);
-    }
-
-    /** start → submit → QC pass by the reviewer → approve. */
-    private void runToApproved(String id, Member assignee, Member reviewer, Member approver) throws Exception {
-        ok(act(assignee, id, "start", null));
-        ok(act(assignee, id, "submit", Map.of("outputLink", "https://drive.example/x", "outputVersion", "V01")));
-        ok(act(reviewer, id, "qc", Map.of()));
-        ok(act(approver, id, "decision", Map.of("decision", "APPROVED")));
-    }
-
-    private UUID product(String code, boolean withSku) throws Exception {
-        Map<String, Object> body = new HashMap<>(Map.of("code", code, "name", "Tất Giáng Sinh " + code));
-        if (withSku) body.put("erpProductId", id(owner.post("/api/v1/products", Map.of("name", "ERP " + code, "variants", List.of(Map.of("sku", code + "-L"))))));
-        return UUID.fromString(ok(manager.client().post(WF + "/products", body)).get("product").get("id").asString());
-    }
-
-    private void fillC2(UUID product) throws Exception {
-        for (int i = 1; i <= 13; i++) {
-            Member who = i == 9 || i == 13 ? manager : rnd;
-            ok(who.client().put(WF + "/products/" + product + "/c2/" + i, Map.of("status", i == 4 ? "NA" : "OK")));
-        }
-    }
-
-    private void completeC2(UUID product) throws Exception {
-        fillC2(product);
-        ok(rnd.client().post(WF + "/products/" + product + "/c2/submit", null));
-        ok(manager.client().post(WF + "/products/" + product + "/c2/approve", null));
-    }
 
     // ---------------------------------------------------------------- C2 gate (F01)
 
@@ -252,11 +155,16 @@ class OperationsWorkflowIT extends CompanyTest {
         assertThat(ok(manager.client().get(WF + "/queue")).get("toReview").size()).isEqualTo(1);
         assertThat(ok(director.client().get(WF + "/queue")).get("toReview").size()).isZero();
 
-        refused(act(manager, t, "qc", Map.of("major", 1)), "FAIL_NEEDS_COMMENT"); // T27-08: a failure must say what is wrong
-        JsonNode failed = ok(act(manager, t, "qc", Map.of("major", 1, "comments", "Sai màu cổ tất")));
+        Map<String, Object> major = Map.of("errorCode", "WRONG_COLOR", "severity", "MAJOR", "description", "Sai màu cổ tất");
+        refused(act(manager, t, "qc", Map.of("issues", List.of(with(major, "description", " ")))), "VALIDATION_FAILED"); // T27-08: say what is wrong
+        JsonNode failed = ok(act(manager, t, "qc", Map.of("issues", List.of(major))));
+        assertThat(failed.get("logs").get(1).get("comments").asString()).isEqualTo("Sai màu cổ tất");
         assertThat(failed.get("task").get("status").asString()).isEqualTo("REVISION");
         assertThat(failed.get("task").get("revisionCount").asInt()).isEqualTo(1);
+        String issue = WF + "/issues/" + ok(rnd.client().get(WF + "/issues?mine=true")).get(0).get("id").asString();
+        ok(rnd.client().post(issue + "/repaired", Map.of("rootCause", "Chọn nhầm mã màu", "repairAction", "Đổi về mã đã duyệt")));
         ok(act(rnd, t, "submit", Map.of("outputLink", "https://x", "outputVersion", "V02")));
+        ok(manager.client().post(issue + "/recheck", Map.of("passed", true)));
         JsonNode passed = ok(act(manager, t, "qc", Map.of("minor", 2)));
         JsonNode log = passed.get("logs").get(3);
         assertThat(log.get("attempt").asInt()).isEqualTo(2); // T27-03
@@ -266,7 +174,7 @@ class OperationsWorkflowIT extends CompanyTest {
 
         refused(act(manager, t, "decision", Map.of("decision", "APPROVED")), "APPROVER_REQUIRED"); // the director was assigned
         refused(act(director, t, "decision", Map.of()), "NO_DECISION");
-        refused(act(director, t, "decision", Map.of("decision", "APPROVED", "major", 1, "comments", "x")), "APPROVED_WITH_CRITICAL_MAJOR"); // T27-07
+        refused(act(director, t, "decision", Map.of("decision", "APPROVED", "issues", List.of(major))), "APPROVED_WITH_CRITICAL_MAJOR"); // T27-07
         refused(act(director, t, "decision", Map.of("decision", "REVISION_REQUIRED")), "NOTE_REQUIRED");
         ok(act(director, t, "decision", Map.of("decision", "APPROVED")));
 
@@ -287,8 +195,6 @@ class OperationsWorkflowIT extends CompanyTest {
     @Test
     void publishingAndLaunchingAdsNeedTheGoLiveConfirmation() throws Exception {
         UUID p = product("STK-03", true);
-        String goLive = WF + "/products/" + p + "/go-live";
-        refused(manager.client().put(goLive, Map.of("web", true, "evidence", "F27 C3-01")), "C2_NOT_COMPLETE");
         completeC2(p);
         String publish = taskId(ok(manager.client().post(WF + "/tasks", with(task("WEB", p, web, manager), "taskType", "WEB_PUBLISH"))));
         String launch = taskId(ok(manager.client().post(WF + "/tasks", with(task("ADS", p, ads, manager), "taskType", "ADS_LAUNCH"))));
@@ -298,13 +204,18 @@ class OperationsWorkflowIT extends CompanyTest {
         refused(act(director, publish, "decision", Map.of("decision", "APPROVED")), "PUBLISH_NOT_ELIGIBLE");
         refused(act(ads, launch, "start", null), "ADS_NOT_ELIGIBLE"); // T26-22
 
-        refused(web.client().put(goLive, Map.of("web", true, "evidence", "x")), "APPROVER_REQUIRED");
-        refused(manager.client().put(goLive, Map.of("web", true)), "EVIDENCE_REQUIRED");
-        refused(manager.client().put(goLive, Map.of("ads", true, "evidence", "x")), "ADS_BEFORE_WEB");
-        ok(manager.client().put(goLive, Map.of("web", true, "evidence", "F27 C3-01")));
+        String path = WF + "/products/" + p;
+        Map<String, Object> pass = Map.of("status", "PASS", "evidenceForm", "F27", "evidence", "C3-01");
+        for (String i : List.of("M1", "M2", "M3", "I1", "I2", "I3", "I4", "W1", "W2", "W3", "W4")) ok(manager.client().put(path + "/c3/" + i, pass));
+        ok(manager.client().post(path + "/c3/submit", null));
+        ok(director.client().post(path + "/c3/approve-web", null));
+        refused(act(director, publish, "decision", Map.of("decision", "APPROVED")), "PUBLISH_NOT_ELIGIBLE"); // approved, but no launch decision yet
+        ok(director.client().post(path + "/launch", Map.of("decision", "GO_ORGANIC", "reason", "Bán trước")));
         ok(act(director, publish, "decision", Map.of("decision", "APPROVED")));
         refused(act(ads, launch, "start", null), "ADS_NOT_ELIGIBLE");
-        ok(manager.client().put(goLive, Map.of("web", true, "ads", true, "evidence", "F27 C3-01")));
+        for (String i : List.of("W5", "W6", "A1", "A2", "A3", "A4", "X1", "X2")) ok(manager.client().put(path + "/c3/" + i, pass));
+        ok(director.client().post(path + "/c3/approve-ads", null));
+        ok(director.client().post(path + "/launch", Map.of("decision", "GO", "reason", "Đủ 19 mục")));
         ok(act(ads, launch, "start", null));
         assertThat(ok(owner.get(WF + "/products")).get(0).get("stage").asString()).isEqualTo("ADS_READY");
     }

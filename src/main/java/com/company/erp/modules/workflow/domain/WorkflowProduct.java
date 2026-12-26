@@ -61,8 +61,39 @@ public class WorkflowProduct extends BaseEntity {
     @Column(name = "ads_eligible", nullable = false)
     private boolean adsEligible;
 
-    @Column(name = "c3_evidence", length = 1000)
-    private String c3Evidence;
+    @Column(name = "c3_prepared_by")
+    private UUID c3PreparedBy;
+
+    @Column(name = "c3_prepared_at")
+    private Instant c3PreparedAt;
+
+    @Column(name = "web_approved_by")
+    private UUID webApprovedBy;
+
+    @Column(name = "web_approved_at")
+    private Instant webApprovedAt;
+
+    @Column(name = "ads_approved_by")
+    private UUID adsApprovedBy;
+
+    @Column(name = "ads_approved_at")
+    private Instant adsApprovedAt;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "launch_decision", length = 10)
+    private LaunchDecision launchDecision;
+
+    @Column(name = "launch_reason", length = 1000)
+    private String launchReason;
+
+    @Column(name = "launch_review_date")
+    private LocalDate launchReviewDate;
+
+    @Column(name = "launch_decided_by")
+    private UUID launchDecidedBy;
+
+    @Column(name = "launch_decided_at")
+    private Instant launchDecidedAt;
 
     protected WorkflowProduct() {
     }
@@ -116,18 +147,74 @@ public class WorkflowProduct extends BaseEntity {
         c2SubmittedAt = null;
         c2ApprovedBy = null;
         c2ApprovedAt = null;
-        webEligible = false;
-        adsEligible = false;
-        c3Evidence = null;
+        c3PreparedBy = null;
+        c3PreparedAt = null;
+        c3Changed(false, false);
     }
 
-    public void goLive(boolean web, boolean ads, String evidence) {
-        if (web && !c2Complete()) throw ErpException.unprocessable("C2_NOT_COMPLETE", "C2 must be complete first");
-        if (ads && !web) throw ErpException.unprocessable("ADS_BEFORE_WEB", "Ads can only be enabled after the web publish check");
-        if (web && (evidence == null || evidence.isBlank())) throw ErpException.badRequest("EVIDENCE_REQUIRED", "Link the F27 C3 record as evidence");
-        this.webEligible = web;
-        this.adsEligible = ads;
-        this.c3Evidence = web ? evidence.trim() : null;
+    // ---- C3 Go-Live (F27 tab 06, SYS-06): approval for web and ads, then the launch decision
+
+    public void submitC3(UUID by, Instant now) {
+        if (!c2Complete()) throw ErpException.unprocessable("C2_NOT_COMPLETE", "C2 must be complete first");
+        c3PreparedBy = by;
+        c3PreparedAt = now;
+    }
+
+    public void approveWeb(UUID by, Instant now) {
+        requirePrepared(by);
+        webApprovedBy = by;
+        webApprovedAt = now;
+    }
+
+    public void approveAds(UUID by, Instant now) {
+        requirePrepared(by);
+        if (webApprovedAt == null) throw ErpException.unprocessable("ADS_BEFORE_WEB", "Approve the web publish check first");
+        adsApprovedBy = by;
+        adsApprovedAt = now;
+    }
+
+    public void decideLaunch(LaunchDecision decision, String reason, LocalDate reviewDate, UUID by, Instant now) {
+        if (decision == LaunchDecision.GO || decision == LaunchDecision.GO_ORGANIC) {
+            requirePrepared(by);
+            if (webApprovedAt == null) throw ErpException.unprocessable("WEB_APPROVAL_REQUIRED", "The web publish check is not approved yet");
+            if (decision == LaunchDecision.GO && adsApprovedAt == null) throw ErpException.unprocessable("ADS_APPROVAL_REQUIRED", "Ads are not approved yet");
+        }
+        launchDecision = decision;
+        launchReason = reason.trim();
+        launchReviewDate = decision == LaunchDecision.HOLD ? reviewDate : null;
+        launchDecidedBy = by;
+        launchDecidedAt = now;
+        refreshEligibility();
+    }
+
+    /** An item changed: approvals it no longer supports fall, and a GO goes back to selling without ads or to no decision. */
+    public void c3Changed(boolean webComplete, boolean adsComplete) {
+        if (!adsComplete) {
+            adsApprovedBy = null;
+            adsApprovedAt = null;
+            if (launchDecision == LaunchDecision.GO) launchDecision = LaunchDecision.GO_ORGANIC;
+        }
+        if (!webComplete) {
+            webApprovedBy = null;
+            webApprovedAt = null;
+            if (launchDecision == LaunchDecision.GO_ORGANIC) {
+                launchDecision = null;
+                launchReason = null;
+                launchDecidedBy = null;
+                launchDecidedAt = null;
+            }
+        }
+        refreshEligibility();
+    }
+
+    private void refreshEligibility() {
+        adsEligible = launchDecision == LaunchDecision.GO;
+        webEligible = adsEligible || launchDecision == LaunchDecision.GO_ORGANIC;
+    }
+
+    private void requirePrepared(UUID approver) {
+        if (c3PreparedAt == null) throw ErpException.unprocessable("C3_NOT_SUBMITTED", "Somebody has to submit the Go-Live check first");
+        if (approver.equals(c3PreparedBy)) throw ErpException.forbidden("SELF_APPROVAL_FORBIDDEN", "The person who submitted the Go-Live check cannot approve it");
     }
 
     /** F26 "Stage". */
@@ -151,5 +238,15 @@ public class WorkflowProduct extends BaseEntity {
     public Instant getC2ApprovedAt() { return c2ApprovedAt; }
     public boolean isWebEligible() { return webEligible; }
     public boolean isAdsEligible() { return adsEligible; }
-    public String getC3Evidence() { return c3Evidence; }
+    public UUID getC3PreparedBy() { return c3PreparedBy; }
+    public Instant getC3PreparedAt() { return c3PreparedAt; }
+    public UUID getWebApprovedBy() { return webApprovedBy; }
+    public Instant getWebApprovedAt() { return webApprovedAt; }
+    public UUID getAdsApprovedBy() { return adsApprovedBy; }
+    public Instant getAdsApprovedAt() { return adsApprovedAt; }
+    public LaunchDecision getLaunchDecision() { return launchDecision; }
+    public String getLaunchReason() { return launchReason; }
+    public LocalDate getLaunchReviewDate() { return launchReviewDate; }
+    public UUID getLaunchDecidedBy() { return launchDecidedBy; }
+    public Instant getLaunchDecidedAt() { return launchDecidedAt; }
 }

@@ -136,6 +136,18 @@ Mô hình của cửa hàng: tự sản xuất (thêu tên theo yêu cầu), đ�
 
 **Việc chủ shop cần làm để chạy thật:** (a) trong Dev Dashboard, app "Company ERP" phải có thêm scope `read_merchant_managed_fulfillment_orders, write_merchant_managed_fulfillment_orders` (phát hành version mới); (b) trong ERP, trang cửa hàng hiện banner "Cấp quyền mới" → bấm và duyệt trên Shopify; (c) có địa chỉ public cố định (bước 4).
 
+## Quy trình vận hành — đợt 2: điều phối giữa các phòng (2026-12-15)
+
+Thêm **Vận hành › Điều phối / Bàn giao / Sự cố** và mục **C3 — Go-Live** trong trang sản phẩm (nguồn: SYS-04/05/06, F27, F28, RACI-01).
+
+- **Bàn giao H01–H12:** chỉ giao kết quả đã duyệt, đúng tuyến phòng → phòng, cho một người nhận cụ thể. Người nhận kiểm 7 mục rồi nhận hoặc trả lại kèm lỗi. Việc chỉ Hoàn tất khi mọi phòng nhận đã xác nhận phiên bản hiện tại; một phòng trả lại thì các phòng khác cũng phải nhận bản mới.
+- **Sự cố (F28):** lỗi tìm thấy khi QC / duyệt / nhận bàn giao thành sự cố của người làm; cũng báo được ngoài các bước đó. Người sửa ghi nguyên nhân và cách sửa, người khác kiểm lại mới đóng. Lỗi nghiêm trọng tự báo quản lý, không được bỏ qua. Còn lỗi nghiêm trọng / lớn thì không duyệt, không nhận được.
+- **C3 (19 mục):** từng phòng xác nhận phần mình kèm biểu mẫu và bằng chứng; M1–W4 đạt → duyệt đăng web, đủ 19 → duyệt chạy Ads; người gửi không tự duyệt; giám đốc quyết định. Mục đã đạt bị hỏng thì phê duyệt và quyết định liên quan tự rơi. Thay công tắc tạm của đợt 1.
+- **Điều phối:** ma trận phòng chờ phòng, danh sách cần xử lý (ai, lý do, hạn), tiến độ sản phẩm, tải theo phòng và theo người.
+- **Khác với SOP:** H11 (Website → Fulfillment) dùng được kèm cảnh báo, dù SYS-05 ghi BLOCKED (CF-07). Không cho ra mắt khi sản phẩm còn lỗi nghiêm trọng.
+
+**Chưa có:** thông báo, thông báo thay đổi sau bàn giao (SYS-05 bước 9), KPI / SLA, nhập dữ liệu từ Excel.
+
 ## Quy trình vận hành — đợt 1 (2026-12-15)
 
 Chuyển F01 (tab C2), F26 và F27 V1.1 từ Excel vào ERP: **Vận hành › Sản phẩm / Bảng việc / QC & duyệt / Đội vận hành**. Các lỗi Excel chỉ báo sau khi nhập nay bị chặn khi thao tác.
@@ -145,6 +157,6 @@ Chuyển F01 (tab C2), F26 và F27 V1.1 từ Excel vào ERP: **Vận hành › S
 - **QC & duyệt:** kết quả tính từ số lỗi; nhật ký chỉ ghi thêm (trigger DB); thứ tự tự kiểm → QC → duyệt → nghiệm thu bởi người khác → Hoàn tất.
 - **Khác với Excel:** việc CNT/IMV/WEB/ADS bắt buộc gắn sản phẩm; QC không đạt phải mô tả lỗi (mã ISS của F28 sẽ có ở đợt 2); điều kiện đăng web / chạy Ads tạm do người duyệt xác nhận kèm mã C3 trong F27.
 
-**Đợt 2:** Go-Live C3 (19 mục), Sự cố (F28). **Đợt 3:** Dashboard, KPI/SLA. Chưa có: thông báo, nhập dữ liệu từ Excel, hồ sơ claim / FBV của F01.
+Còn thiếu từ đợt này: hồ sơ claim / FBV của F01.
 
 ### Bước tiếp theo — Phase 5 (Finance & CRM)

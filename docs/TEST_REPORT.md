@@ -2,6 +2,17 @@
 
 _Phase 1–3 chạy ngày 2026-11-29, Phase 4 ngày 2026-12-01, trên Windows 11, Java 21.0.11, Node 26, Docker Desktop 29.9. Mọi kết quả là từ lần chạy thực tế._
 
+## Quy trình vận hành đợt 2: điều phối (2026-12-15)
+
+| Bộ test | Kết quả |
+|---|---|
+| Backend toàn bộ (`mvnw verify`) | **124/124 PASS** |
+| Frontend typecheck / lint / Vitest / build | PASS / 0 lỗi / 24/24 / PASS |
+| E2E trên image Docker (V21 áp lên database có sẵn dữ liệu) | **9/9 PASS** (8 spec trong lần chạy toàn bộ; `coordination.spec.ts` hỏng lần đầu do selector của test, sửa rồi chạy lại riêng) |
+
+- `CoordinationIT` (5): bàn giao và trả lại giữa nhiều phòng (SYS-05), vòng đời sự cố (T28), cổng C3 và quyết định ra mắt (T27-14…29), trang Điều phối, cô lập công ty.
+- `coordination.spec.ts`: 4 tài khoản thật — giao → trả lại → sửa → kiểm lại → giao lại → nhận → Hoàn tất → C3 → duyệt web → quyết định.
+
 ## Quy trình vận hành đợt 1 + Tự fulfill đơn (2026-12-15)
 
 | Bộ test | Kết quả |

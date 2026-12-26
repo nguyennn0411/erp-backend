@@ -2,6 +2,7 @@ package com.company.erp.modules.workflow.api;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import jakarta.validation.Valid;
@@ -24,6 +25,11 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.company.erp.modules.workflow.application.CoordinationService;
+import com.company.erp.modules.workflow.application.HandoffService;
+import com.company.erp.modules.workflow.application.IssueService;
+import com.company.erp.modules.workflow.application.IssueService.IssueView;
+import com.company.erp.modules.workflow.application.IssueService.NewIssue;
 import com.company.erp.modules.workflow.application.TeamService;
 import com.company.erp.modules.workflow.application.TeamService.TeamView;
 import com.company.erp.modules.workflow.application.WorkflowProductService;
@@ -40,7 +46,15 @@ import com.company.erp.modules.workflow.application.WorkflowTaskService.TaskDeta
 import com.company.erp.modules.workflow.application.WorkflowTaskService.TaskView;
 import com.company.erp.modules.workflow.domain.BlockedKind;
 import com.company.erp.modules.workflow.domain.C2Status;
+import com.company.erp.modules.workflow.domain.C3Code;
+import com.company.erp.modules.workflow.domain.C3Status;
 import com.company.erp.modules.workflow.domain.Decision;
+import com.company.erp.modules.workflow.domain.DetectedAt;
+import com.company.erp.modules.workflow.domain.ErrorCode;
+import com.company.erp.modules.workflow.domain.Escalation;
+import com.company.erp.modules.workflow.domain.HandoffCode;
+import com.company.erp.modules.workflow.domain.LaunchDecision;
+import com.company.erp.modules.workflow.domain.Severity;
 import com.company.erp.modules.workflow.domain.Department;
 import com.company.erp.modules.workflow.domain.RoleCode;
 import com.company.erp.modules.workflow.domain.TaskStatus;
@@ -80,7 +94,37 @@ class WorkflowController {
     record ReasonRequest(@NotBlank @Size(max = 1000) String reason) {
     }
 
-    record GoLiveRequest(Boolean web, Boolean ads, @Size(max = 1000) String evidence) {
+    record C3ItemRequest(@NotNull C3Status status, @Size(max = 10) String evidenceForm, @Size(max = 1000) String evidence, @Size(max = 1000) String note) {
+    }
+
+    record LaunchRequest(@NotNull LaunchDecision decision, @Size(max = 1000) String reason, LocalDate reviewDate) {
+    }
+
+    record NewIssueRequest(@NotNull ErrorCode errorCode, @NotNull Severity severity, @NotBlank @Size(max = 2000) String description) {
+    }
+
+    record IssueRequest(@NotNull UUID taskId, @NotNull DetectedAt detectedAt, @NotNull ErrorCode errorCode, @NotNull Severity severity,
+            @NotBlank @Size(max = 2000) String description, @Size(max = 300) String asset, UUID ownerId, LocalDate dueDate) {
+    }
+
+    record AssignRequest(@NotNull UUID ownerId, @NotNull LocalDate dueDate) {
+    }
+
+    record RepairRequest(@NotBlank @Size(max = 2000) String rootCause, @NotBlank @Size(max = 2000) String repairAction) {
+    }
+
+    record RecheckRequest(@NotNull Boolean passed, @Size(max = 1000) String note) {
+    }
+
+    record EscalateRequest(@NotNull Escalation level, @NotBlank @Size(max = 1000) String reason) {
+    }
+
+    record HandoffRequest(@NotNull HandoffCode code, @NotNull Department toDepartment, @NotNull UUID receiverId, @Size(max = 1000) String link,
+            @NotBlank @Size(max = 300) String quantity, @NotBlank @Size(max = 1000) String limitations, LocalDate dueDate, Boolean packageComplete) {
+    }
+
+    record ReceiptRequest(@NotNull Boolean accept, Set<Integer> passedChecks, @Min(0) @Max(999) Integer minor, @Size(max = 2000) String comments,
+            @Size(max = 20) List<@Valid NewIssueRequest> issues) {
     }
 
     record TaskRequest(Department department, UUID productId, @NotBlank @Size(max = 300) String name, @NotBlank @Size(max = 100) String sopRef,
@@ -100,11 +144,15 @@ class WorkflowController {
     record BlockRequest(@NotNull BlockedKind kind, @Size(max = 1000) String reason, UUID dependsOnId) {
     }
 
-    record CheckRequest(@Min(0) @Max(999) Integer critical, @Min(0) @Max(999) Integer major, @Min(0) @Max(999) Integer minor, Decision decision,
-            @Size(max = 200) String checklist, @Size(max = 1000) String comments, @Size(max = 1000) String evidence) {
+    record CheckRequest(@Min(0) @Max(999) Integer minor, Decision decision, @Size(max = 200) String checklist, @Size(max = 1000) String comments,
+            @Size(max = 1000) String evidence, @Size(max = 20) List<@Valid NewIssueRequest> issues) {
         CheckCommand command() {
-            return new CheckCommand(zero(critical), zero(major), zero(minor), decision, checklist, comments, evidence);
+            return new CheckCommand(zero(minor), decision, checklist, comments, evidence, found(issues));
         }
+    }
+
+    private static List<NewIssue> found(List<NewIssueRequest> list) {
+        return list == null ? List.of() : list.stream().map(i -> new NewIssue(i.errorCode(), i.severity(), i.description())).toList();
     }
 
     private static int zero(Integer i) {
@@ -114,11 +162,23 @@ class WorkflowController {
     private final TeamService team;
     private final WorkflowProductService products;
     private final WorkflowTaskService tasks;
+    private final HandoffService handoffs;
+    private final IssueService issues;
+    private final CoordinationService coordination;
 
-    WorkflowController(TeamService team, WorkflowProductService products, WorkflowTaskService tasks) {
+    WorkflowController(TeamService team, WorkflowProductService products, WorkflowTaskService tasks, HandoffService handoffs, IssueService issues,
+            CoordinationService coordination) {
         this.team = team;
         this.products = products;
         this.tasks = tasks;
+        this.handoffs = handoffs;
+        this.issues = issues;
+        this.coordination = coordination;
+    }
+
+    @GetMapping("/overview")
+    CoordinationService.Overview overview() {
+        return coordination.overview();
     }
 
     @GetMapping("/team")
@@ -185,9 +245,29 @@ class WorkflowController {
         return products.reopenC2(id, r.reason());
     }
 
-    @PutMapping("/products/{id}/go-live")
-    ProductDetail goLive(@PathVariable UUID id, @Valid @RequestBody GoLiveRequest r) {
-        return products.goLive(id, Boolean.TRUE.equals(r.web()), Boolean.TRUE.equals(r.ads()), r.evidence());
+    @PutMapping("/products/{id}/c3/{item}")
+    ProductDetail setC3Item(@PathVariable UUID id, @PathVariable C3Code item, @Valid @RequestBody C3ItemRequest r) {
+        return products.setC3Item(id, item, r.status(), r.evidenceForm(), r.evidence(), r.note());
+    }
+
+    @PostMapping("/products/{id}/c3/submit")
+    ProductDetail submitC3(@PathVariable UUID id) {
+        return products.submitC3(id);
+    }
+
+    @PostMapping("/products/{id}/c3/approve-web")
+    ProductDetail approveWeb(@PathVariable UUID id) {
+        return products.approveC3(id, false);
+    }
+
+    @PostMapping("/products/{id}/c3/approve-ads")
+    ProductDetail approveAds(@PathVariable UUID id) {
+        return products.approveC3(id, true);
+    }
+
+    @PostMapping("/products/{id}/launch")
+    ProductDetail launch(@PathVariable UUID id, @Valid @RequestBody LaunchRequest r) {
+        return products.decideLaunch(id, r.decision(), r.reason(), r.reviewDate());
     }
 
     // ---------------------------------------------------------------- tasks
@@ -254,6 +334,75 @@ class WorkflowController {
     @PostMapping("/tasks/{id}/receive")
     TaskDetail receive(@PathVariable UUID id, @Valid @RequestBody CheckRequest r) {
         return tasks.receive(id, r.command());
+    }
+
+    // ---------------------------------------------------------------- hand-offs between departments
+
+    @GetMapping("/handoffs")
+    List<HandoffService.HandoffView> handoffs(@RequestParam(defaultValue = "false") boolean history, @RequestParam(defaultValue = "false") boolean mine,
+            @RequestParam(required = false) UUID taskId) {
+        return handoffs.list(history, mine, taskId);
+    }
+
+    @PostMapping("/tasks/{id}/handoffs")
+    @ResponseStatus(HttpStatus.CREATED)
+    HandoffService.HandoffView handOver(@PathVariable UUID id, @Valid @RequestBody HandoffRequest r) {
+        return handoffs.send(id, new HandoffService.SendCommand(r.code(), r.toDepartment(), r.receiverId(), r.link(), r.quantity(), r.limitations(),
+                r.dueDate(), Boolean.TRUE.equals(r.packageComplete())));
+    }
+
+    @PostMapping("/handoffs/{id}/receipt")
+    HandoffService.HandoffView receipt(@PathVariable UUID id, @Valid @RequestBody ReceiptRequest r) {
+        return handoffs.decide(id, r.accept(), r.passedChecks(), new CheckCommand(zero(r.minor()), null, null, r.comments(), null, found(r.issues())));
+    }
+
+    @PostMapping("/handoffs/{id}/withdraw")
+    HandoffService.HandoffView withdraw(@PathVariable UUID id) {
+        return handoffs.withdraw(id);
+    }
+
+    // ---------------------------------------------------------------- issues
+
+    @GetMapping("/issues")
+    List<IssueView> issues(@RequestParam(defaultValue = "false") boolean closed, @RequestParam(required = false) UUID taskId,
+            @RequestParam(defaultValue = "false") boolean mine) {
+        return issues.list(closed, taskId, mine);
+    }
+
+    @PostMapping("/issues")
+    @ResponseStatus(HttpStatus.CREATED)
+    IssueView createIssue(@Valid @RequestBody IssueRequest r) {
+        return issues.create(new IssueService.IssueCommand(r.taskId(), r.detectedAt(), r.errorCode(), r.severity(), r.description(), r.asset(), r.ownerId(), r.dueDate()));
+    }
+
+    @PutMapping("/issues/{id}/owner")
+    IssueView assignIssue(@PathVariable UUID id, @Valid @RequestBody AssignRequest r) {
+        return issues.assign(id, r.ownerId(), r.dueDate());
+    }
+
+    @PostMapping("/issues/{id}/start")
+    IssueView startIssue(@PathVariable UUID id) {
+        return issues.start(id);
+    }
+
+    @PostMapping("/issues/{id}/repaired")
+    IssueView repaired(@PathVariable UUID id, @Valid @RequestBody RepairRequest r) {
+        return issues.repaired(id, r.rootCause(), r.repairAction());
+    }
+
+    @PostMapping("/issues/{id}/recheck")
+    IssueView recheck(@PathVariable UUID id, @Valid @RequestBody RecheckRequest r) {
+        return issues.recheck(id, r.passed(), r.note());
+    }
+
+    @PostMapping("/issues/{id}/escalate")
+    IssueView escalate(@PathVariable UUID id, @Valid @RequestBody EscalateRequest r) {
+        return issues.escalate(id, r.level(), r.reason());
+    }
+
+    @PostMapping("/issues/{id}/wont-fix")
+    IssueView wontFix(@PathVariable UUID id, @Valid @RequestBody ReasonRequest r) {
+        return issues.wontFix(id, r.reason());
     }
 
     @GetMapping("/queue")
