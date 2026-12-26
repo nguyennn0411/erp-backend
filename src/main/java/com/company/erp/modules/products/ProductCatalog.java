@@ -33,6 +33,9 @@ public interface ProductCatalog {
     /** Display / validation data for variants of the company (missing ids are absent from the map). */
     Map<UUID, VariantInfo> variants(UUID companyId, Collection<UUID> variantIds);
 
+    /** The product of each SKU the company has (keys as asked for; case does not matter); unknown SKUs are absent. */
+    Map<String, UUID> productIdsBySku(UUID companyId, Collection<String> skus);
+
     /** Product of the company with the number of its variants that have a SKU. */
     Optional<ProductRef> product(UUID companyId, UUID productId);
 

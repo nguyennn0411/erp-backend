@@ -201,8 +201,31 @@ public class WorkflowTaskService {
         if (waitsForC2(t, product)) t.block(BlockedKind.C2, WAITING_C2);
         tasks.saveAndFlush(t);
         record("created", t, "Created task " + t.getNumber() + " " + t.getName(), Map.of("status", t.getStatus().name()));
-        notify.task(notice, t, List.of(t.getAssigneeId()), noticeDetail);
+        if (notice != null) notify.task(notice, t, List.of(t.getAssigneeId()), noticeDetail);
         return t;
+    }
+
+    /**
+     * Open work from a spreadsheet, without a notice. It gets the status it had there only as far as the gates allow; a task that
+     * may not run yet stays TODO or blocked.
+     */
+    WorkflowTask takeOver(UUID companyId, TaskCommand c, String ref, boolean started, String blockedReason) {
+        WorkflowTask t = add(companyId, c, null, null);
+        t.importedAs(ref);
+        if (t.getStatus() == TaskStatus.TODO) {
+            if (blockedReason != null) t.block(BlockedKind.EXTERNAL, blockedReason);
+            else if (started && runnable(t)) t.start();
+        }
+        return tasks.saveAndFlush(t);
+    }
+
+    private boolean runnable(WorkflowTask t) {
+        try {
+            requireRunnable(t);
+            return true;
+        } catch (ErpException e) {
+            return false;
+        }
     }
 
     @Transactional

@@ -320,6 +320,21 @@ public class ProductService implements ProductCatalog {
 
     @Override
     @Transactional(readOnly = true)
+    public Map<String, UUID> productIdsBySku(UUID companyId, Collection<String> skus) {
+        Map<String, UUID> bySku = new java.util.HashMap<>();
+        for (ProductVariant v : variants.findBySkus(companyId, skus.stream().map(s -> s.toLowerCase(java.util.Locale.ROOT)).toList())) {
+            bySku.put(v.getSku().toLowerCase(java.util.Locale.ROOT), v.getProductId());
+        }
+        Map<String, UUID> found = new java.util.HashMap<>();
+        for (String s : skus) {
+            UUID p = bySku.get(s.toLowerCase(java.util.Locale.ROOT));
+            if (p != null) found.put(s, p);
+        }
+        return found;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public Optional<ProductRef> product(UUID companyId, UUID productId) {
         return products.findByIdAndCompanyId(productId, companyId).map(p -> new ProductRef(p.getId(), p.getName(),
                 (int) variants.findByCompanyIdAndProductIdOrderByTitleAsc(companyId, p.getId()).stream().filter(v -> v.getSku() != null).count()));

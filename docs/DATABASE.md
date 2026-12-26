@@ -33,6 +33,7 @@ _Cập nhật: Phase 3. Schema do Flyway sở hữu (`src/main/resources/db/migr
 | V21 | `V21__workflow_coordination.sql` | `wf_handoffs`, `wf_issues`, `wf_c3_items`; `wf_products` thêm người gửi / duyệt C3 và quyết định ra mắt (thay `c3_evidence`); CHECK: cờ đăng web / chạy Ads theo quyết định; không thêm quyền |
 | V22 | `V22__notifications.sql` | `notifications`: loại + tham số (nội dung do giao diện dựng), đối tượng liên quan, khóa chống trùng theo người, `seq` để sắp xếp; không thêm quyền |
 | V23 | `V23__workflow_changes.sql` | `wf_changes` (người duyệt khác người đề xuất), `wf_change_parties` (mỗi phòng một dòng, nối tới việc cập nhật); không thêm quyền |
+| V24 | `V24__workflow_import.sql` | `wf_tasks.external_ref`, `wf_questions.external_ref`: mã trong Excel, duy nhất theo công ty / sản phẩm để không nhập trùng |
 | V19 | `V19__order_fulfillment.sql` | `orders.note/shipping_name/shipping_phone/shipping_address (jsonb)/shipping_method`, `order_items.custom_attributes (jsonb)`, `stores.handling_days`, bảng `order_work`, `fulfillments` (kho / chứng từ có thể null, `tracking_url`, `notify_customer`, `shopify_status`, `shopify_fulfillment_id`, `request_id` unique/công ty), `sync_jobs.reference_id` + loại FULFILL, 3 quyền `fulfillment:*`, vai trò FULFILLMENT_STAFF |
 
 ## Bảng
@@ -128,7 +129,7 @@ Từ V5, mọi bảng theo công ty có `UNIQUE (company_id, id)` và bảng con
 - Khi tạo công ty: 16 vai trò hệ thống (thêm PURCHASER, FULFILLMENT_STAFF, OPERATIONS_MANAGER, OPERATIONS_STAFF) + membership Owner (cùng transaction).
 
 ## Kiểm thử migration
-`MigrationIT` (Testcontainers PostgreSQL 18 sạch): tất cả migration V1–V23 SUCCESS, không pending, catalog 116 quyền, audit append-only, trigger cô lập tenant, CHECK email lowercase. Hibernate `validate` khớp schema khi context khởi động.
+`MigrationIT` (Testcontainers PostgreSQL 18 sạch): tất cả migration V1–V24 SUCCESS, không pending, catalog 116 quyền, audit append-only, trigger cô lập tenant, CHECK email lowercase. Hibernate `validate` khớp schema khi context khởi động.
 
 ## Sao lưu
 `infrastructure/backup/backup.ps1` (`pg_dump -Fc`) và `restore.ps1`. Luôn sao lưu `ERP_ENCRYPTION_KEY` cùng bản dump.

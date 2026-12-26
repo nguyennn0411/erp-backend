@@ -64,6 +64,10 @@ public class WorkflowTask extends BaseEntity {
     @Column(name = "depends_on_id")
     private UUID dependsOnId;
 
+    /** ID in the F26 sheet it was imported from. */
+    @Column(name = "external_ref", length = 60)
+    private String externalRef;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "blocked_kind", length = 10)
     private BlockedKind blockedKind;
@@ -117,6 +121,12 @@ public class WorkflowTask extends BaseEntity {
         this.dependsOnId = dependsOnId;
         this.notes = notes == null || notes.isBlank() ? null : notes.trim();
     }
+
+    public void importedAs(String ref) {
+        this.externalRef = ref;
+    }
+
+    public String getExternalRef() { return externalRef; }
 
     public void start() {
         require(TaskStatus.TODO);

@@ -136,6 +136,15 @@ Mô hình của cửa hàng: tự sản xuất (thêu tên theo yêu cầu), đ�
 
 **Việc chủ shop cần làm để chạy thật:** (a) trong Dev Dashboard, app "Company ERP" phải có thêm scope `read_merchant_managed_fulfillment_orders, write_merchant_managed_fulfillment_orders` (phát hành version mới); (b) trong ERP, trang cửa hàng hiện banner "Cấp quyền mới" → bấm và duyệt trên Shopify; (c) có địa chỉ public cố định (bước 4).
 
+## Nhập từ Excel (2026-12-26)
+
+**Vận hành → Nhập từ Excel** (quản lý vận hành): chọn file F01 hoặc F26 (V1.0 và V1.1), xem trước từng dòng, ghép tên trong file với người trong đội, rồi nhập. Xem trước chạy đúng luồng nhập thật rồi hoàn tác; lúc nhập, nếu kết quả khác bản đã xem thì từ chối.
+
+- **F01:** sản phẩm và câu hỏi. SKU trong file được dò trong ERP để liên kết sản phẩm; không có thì để trống, không tự tạo sản phẩm hay SKU. 13 mục C2 vẫn phải xác nhận trong ERP.
+- **F26:** việc chưa xong, kèm việc phụ thuộc. Việc đang QC, bị trả lại hoặc đã duyệt trong Excel về **Đang làm** và phải QC, duyệt lại trong ERP. Việc đã xong hoặc đã hủy bị bỏ qua. Trạng thái cũ, link và mã Excel nằm trong ghi chú.
+- **Bỏ qua:** dòng SAMPLE, dòng đã có. Dòng lỗi được liệt kê kèm lý do; sửa trong Excel rồi nhập lại. Không sửa dữ liệu đã có.
+- **Không nhập:** 03_CLAIMS, 04_FBV, 06_C2_HANDOFF (F01); việc trong 12_ARCHIVE (F26); F27, F28.
+
 ## Thay đổi sau bàn giao (2026-12-26)
 
 SYS-05 bước 9, tại **Vận hành → Thay đổi** hoặc trong phiếu sản phẩm. Phòng sở hữu dữ liệu ghi giá trị cũ → mới, ngày áp dụng, phiên bản. Hệ thống tự liệt kê mọi phòng đang dùng (đã nhận bàn giao hoặc có việc trên sản phẩm); phòng nào cũng phải được đánh giá Có / Cần kiểm tra / Không.
@@ -162,7 +171,7 @@ Thêm **Vận hành › Điều phối / Bàn giao / Sự cố** và mục **C3 
 - **Điều phối:** ma trận phòng chờ phòng, danh sách cần xử lý (ai, lý do, hạn), tiến độ sản phẩm, tải theo phòng và theo người.
 - **Khác với SOP:** H11 (Website → Fulfillment) dùng được kèm cảnh báo, dù SYS-05 ghi BLOCKED (CF-07). Không cho ra mắt khi sản phẩm còn lỗi nghiêm trọng.
 
-**Chưa có:** KPI / SLA, nhập dữ liệu từ Excel.
+**Chưa có:** KPI / SLA.
 
 ## Quy trình vận hành — đợt 1 (2026-12-15)
 

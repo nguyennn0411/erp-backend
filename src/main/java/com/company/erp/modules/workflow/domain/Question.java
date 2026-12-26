@@ -43,6 +43,10 @@ public class Question {
     @Column(name = "answered_at")
     private Instant answeredAt;
 
+    /** ID in the F01 sheet it was imported from. */
+    @Column(name = "external_ref", length = 60)
+    private String externalRef;
+
     protected Question() {
     }
 
@@ -55,11 +59,17 @@ public class Question {
         this.askedAt = now;
     }
 
+    public void importedAs(String ref) {
+        this.externalRef = ref;
+    }
+
     public void answer(String text, UUID by, Instant now) {
         this.answer = text.trim();
         this.answeredBy = by;
         this.answeredAt = now;
     }
+
+    public String getExternalRef() { return externalRef; }
 
     public boolean open() {
         return answeredAt == null;

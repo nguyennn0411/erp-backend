@@ -2,6 +2,17 @@
 
 _Phase 1–3 chạy ngày 2026-11-29, Phase 4 ngày 2026-12-01, trên Windows 11, Java 21.0.11, Node 26, Docker Desktop 29.9. Mọi kết quả là từ lần chạy thực tế._
 
+## Nhập từ Excel (2026-12-26)
+
+| Bộ test | Kết quả |
+|---|---|
+| Backend toàn bộ (`mvnw verify`) | **139/139 PASS** |
+| Frontend typecheck / lint / Vitest | PASS / 0 lỗi / 25/25 |
+| E2E trên image Docker (V24) | **10/10 PASS** (lượt trước `import.spec.ts` hỏng: lần đọc Excel đầu tiên sau khi API khởi động chậm, đo 1,6 giây khi máy rảnh so với 0,1–0,2 giây; đã nới mức chờ của bước đó) |
+
+- `WorkflowImportIT` (5): F01 và F26 V1.0 / V1.1, nhập lại không trùng, xem trước không ghi gì, phụ thuộc và vòng lặp, chỉ quản lý được nhập, file hỏng và file nén bất thường.
+- Xem trước file thật V1.0 trong công ty thử (không nhập): F01 có 1 sản phẩm và 7 câu hỏi nhập được; cả 14 dòng F26 là dòng mẫu nên bị bỏ qua.
+
 ## Thay đổi sau bàn giao (2026-12-26)
 
 | Bộ test | Kết quả |

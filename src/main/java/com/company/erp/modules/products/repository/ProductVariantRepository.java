@@ -17,6 +17,9 @@ public interface ProductVariantRepository extends JpaRepository<ProductVariant, 
     @Query("select v from ProductVariant v where v.companyId = :companyId and lower(v.sku) = lower(:sku)")
     Optional<ProductVariant> findBySku(@Param("companyId") UUID companyId, @Param("sku") String sku);
 
+    @Query("select v from ProductVariant v where v.companyId = :companyId and lower(v.sku) in :skus")
+    List<ProductVariant> findBySkus(@Param("companyId") UUID companyId, @Param("skus") Collection<String> lowerSkus);
+
     List<ProductVariant> findByCompanyIdAndProductIdOrderByTitleAsc(UUID companyId, UUID productId);
 
     List<ProductVariant> findByCompanyIdAndProductIdIn(UUID companyId, Collection<UUID> productIds);

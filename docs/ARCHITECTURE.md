@@ -127,6 +127,7 @@ Docker Compose (profiles `app`, `proxy`, `monitoring`, `storage`), Caddy HTTPS +
 ## 13. Quy trình vận hành (module `workflow`)
 
 - Phụ thuộc một chiều: `workflow → products / access / company`; không dùng chung với module `tasks` (khác trạng thái và luật duyệt).
+- **Nhập Excel:** `ExcelFile` đọc .xlsx bằng Apache POI (giới hạn 40 MB sau giải nén, 1000 dòng mỗi tab), nhận cột theo tên. `ImportService` dùng cùng quy tắc với màn hình; xem trước là nhập thật trong transaction rồi rollback.
 - **Hai lớp quyền:** `workflow:read/update/manage` quyết định vào được màn hình nào; `wf_team_members` (vị trí, được QC, được duyệt) quyết định ai được kiểm việc nào.
 - Máy trạng thái nằm trong `WorkflowTask` / `WorkflowProduct`; quy tắc liên đối tượng ở service; những gì DB giữ được có thêm CHECK. Thao tác trên việc khóa dòng việc, thay đổi C2 và tạo việc khóa dòng sản phẩm.
 - API trả `actions` cho từng việc theo người đang xem; giao diện chỉ hiện đúng các nút đó và server kiểm tra lại khi thực hiện.

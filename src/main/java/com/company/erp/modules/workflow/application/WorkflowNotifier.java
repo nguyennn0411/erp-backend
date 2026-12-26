@@ -70,6 +70,11 @@ class WorkflowNotifier {
         send(kind, w.getCompanyId(), to, "workflow_product", w.getId(), p);
     }
 
+    /** One notice for all tasks somebody got from a spreadsheet. */
+    void imported(UUID companyId, UUID to, int count) {
+        send("TASKS_IMPORTED", companyId, Set.of(to), null, null, new HashMap<>(Map.of("count", String.valueOf(count))));
+    }
+
     /** A digest without an actor; at most one per person and key. */
     void reminder(String kind, UUID companyId, UUID to, Map<String, String> params, String key) {
         events.publishEvent(new NotificationEvent(companyId, Set.of(to), kind, null, null, params, key));

@@ -142,7 +142,10 @@ public class WorkflowProductService {
     @Transactional
     public ProductDetail create(ProductCommand c) {
         access.require("workflow:manage");
-        UUID companyId = access.requireCompanyId();
+        return detail(add(access.requireCompanyId(), c));
+    }
+
+    WorkflowProduct add(UUID companyId, ProductCommand c) {
         if (products.codeTaken(companyId, c.code().trim())) throw ErpException.conflict("PRODUCT_CODE_TAKEN", "Product ID already exists");
         checkLinks(companyId, c);
         WorkflowProduct p = new WorkflowProduct(companyId, c.code(), c.name());
@@ -152,7 +155,7 @@ public class WorkflowProductService {
         for (int i = 1; i <= ITEMS; i++) items.save(new C2Item(companyId, p.getId(), i, now));
         items.flush();
         record("created", p, "Created product " + p.getCode(), Map.of());
-        return detail(p);
+        return p;
     }
 
     @Transactional

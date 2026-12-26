@@ -86,6 +86,14 @@ public abstract class IntegrationTest {
             return mvc.perform(prepare(MockMvcRequestBuildersHolder.post(url), body)).andReturn();
         }
 
+        /** multipart/form-data with one file and text fields. */
+        public MvcResult upload(String url, byte[] file, Map<String, String> fields) throws Exception {
+            var request = org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart(url)
+                    .file(new org.springframework.mock.web.MockMultipartFile("file", "f.xlsx", null, file));
+            fields.forEach((k, v) -> request.param(k, v));
+            return mvc.perform(request.cookie(session).header("X-Company-Id", companyId).with(realCsrf())).andReturn();
+        }
+
         public MvcResult put(String url, Object body) throws Exception {
             return mvc.perform(prepare(MockMvcRequestBuildersHolder.put(url), body)).andReturn();
         }
