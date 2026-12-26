@@ -136,6 +136,14 @@ Mô hình của cửa hàng: tự sản xuất (thêu tên theo yêu cầu), đ�
 
 **Việc chủ shop cần làm để chạy thật:** (a) trong Dev Dashboard, app "Company ERP" phải có thêm scope `read_merchant_managed_fulfillment_orders, write_merchant_managed_fulfillment_orders` (phát hành version mới); (b) trong ERP, trang cửa hàng hiện banner "Cấp quyền mới" → bấm và duyệt trên Shopify; (c) có địa chỉ public cố định (bước 4).
 
+## Thông báo trong ERP (2026-12-26)
+
+Chuông trên thanh đầu trang: số chưa đọc, danh sách, bấm vào mở đúng việc / sản phẩm. Kiểm tra tin mới mỗi 30 giây khi tab đang hiện; có tin thì báo và làm mới các màn hình Vận hành.
+
+- **Báo ai:** người phải làm bước tiếp theo hoặc bị ảnh hưởng, không báo người vừa thao tác. Giao việc / đổi hạn / kẹt / mở / hủy; chờ QC, chờ duyệt, trả lại, đã duyệt, hoàn tất; bàn giao gửi / nhận / trả / thu hồi và **ngừng dùng bản cũ** (phòng đã nhận mà phòng khác trả lại); sự cố; C2, C3 và quyết định ra mắt.
+- **Nhắc hằng ngày từ 8:00** (giờ công ty): mỗi người tối đa một tin gộp việc trễ / đến hạn, chờ kiểm, chờ nhận, lỗi cần sửa; quản lý vận hành thêm một tin cả đội. Không có gì thì không gửi.
+- Giữ 180 ngày. **Chưa có:** email / Zalo / Telegram, tự chọn loại thông báo, thông báo từ các module khác (nghỉ phép, mua hàng…) — hạ tầng dùng chung được.
+
 ## Quy trình vận hành — đợt 2: điều phối giữa các phòng (2026-12-15)
 
 Thêm **Vận hành › Điều phối / Bàn giao / Sự cố** và mục **C3 — Go-Live** trong trang sản phẩm (nguồn: SYS-04/05/06, F27, F28, RACI-01).
@@ -146,7 +154,7 @@ Thêm **Vận hành › Điều phối / Bàn giao / Sự cố** và mục **C3 
 - **Điều phối:** ma trận phòng chờ phòng, danh sách cần xử lý (ai, lý do, hạn), tiến độ sản phẩm, tải theo phòng và theo người.
 - **Khác với SOP:** H11 (Website → Fulfillment) dùng được kèm cảnh báo, dù SYS-05 ghi BLOCKED (CF-07). Không cho ra mắt khi sản phẩm còn lỗi nghiêm trọng.
 
-**Chưa có:** thông báo, thông báo thay đổi sau bàn giao (SYS-05 bước 9), KPI / SLA, nhập dữ liệu từ Excel.
+**Chưa có:** thông báo thay đổi sau bàn giao (SYS-05 bước 9), KPI / SLA, nhập dữ liệu từ Excel.
 
 ## Quy trình vận hành — đợt 1 (2026-12-15)
 

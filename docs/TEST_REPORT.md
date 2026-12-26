@@ -2,6 +2,18 @@
 
 _Phase 1–3 chạy ngày 2026-11-29, Phase 4 ngày 2026-12-01, trên Windows 11, Java 21.0.11, Node 26, Docker Desktop 29.9. Mọi kết quả là từ lần chạy thực tế._
 
+## Thông báo (2026-12-26)
+
+| Bộ test | Kết quả |
+|---|---|
+| Backend toàn bộ (`mvnw verify`) | **129/129 PASS** |
+| Frontend typecheck / lint / Vitest / build | PASS / 0 lỗi / 24/24 / PASS |
+| E2E trên image Docker (V22) | **9/9 PASS** (8 spec chạy 2 worker; `coordination.spec.ts` hỏng ở bước đăng nhập trong lần đó, chạy riêng thì đạt) |
+
+- `WorkflowNotificationIT` (5): ai nhận tin ở từng bước việc, bàn giao, C2 và ra mắt; thao tác bị từ chối không báo ai; hộp thư riêng theo người và công ty; nhắc một lần mỗi ngày từ 8:00.
+- `coordination.spec.ts`: người nhận thấy tin và bàn giao hiện ra mà không tải lại trang.
+- **Lỗi có sẵn, chưa sửa:** cùng một tài khoản đăng nhập ở hai nơi đúng cùng một lúc thì một nơi báo "Dữ liệu đã bị người khác thay đổi"; đăng nhập lại là được.
+
 ## Quy trình vận hành đợt 2: điều phối (2026-12-15)
 
 | Bộ test | Kết quả |

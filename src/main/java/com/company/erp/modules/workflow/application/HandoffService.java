@@ -62,6 +62,7 @@ public class HandoffService {
     private final WorkflowTaskRepository tasks;
     private final WorkflowProductRepository products;
     private final WorkflowTaskService taskService;
+    private final WorkflowNotifier notify;
     private final TeamService team;
     private final DocumentNumbers numbers;
     private final AccessControl access;
@@ -69,11 +70,12 @@ public class HandoffService {
     private final Clock clock;
 
     public HandoffService(HandoffRepository handoffs, WorkflowTaskRepository tasks, WorkflowProductRepository products, WorkflowTaskService taskService,
-            TeamService team, DocumentNumbers numbers, AccessControl access, AuditPublisher audit, Clock clock) {
+            WorkflowNotifier notify, TeamService team, DocumentNumbers numbers, AccessControl access, AuditPublisher audit, Clock clock) {
         this.handoffs = handoffs;
         this.tasks = tasks;
         this.products = products;
         this.taskService = taskService;
+        this.notify = notify;
         this.team = team;
         this.numbers = numbers;
         this.access = access;
@@ -122,6 +124,7 @@ public class HandoffService {
                 c.receiverId(), earlier.isEmpty() ? 1 : earlier.getLast().getAttempt() + 1, c.link() == null || c.link().isBlank() ? t.getOutputLink() : c.link(),
                 c.quantity(), c.limitations(), due, clock.instant()));
         record("sent", h, "Handed " + t.getNumber() + " " + h.getVersionRef() + " to " + h.getToDepartment(), Map.of("code", h.getCode().name()));
+        notify.handoff("HANDOFF_SENT", h, t, List.of(h.getReceiverId()), h.getQuantity());
         return view(h);
     }
 
@@ -143,6 +146,8 @@ public class HandoffService {
         h.decide(accept, c.comments(), log, clock.instant());
         handoffs.saveAndFlush(h);
         record(accept ? "accepted" : "returned", h, (accept ? "Accepted " : "Returned ") + h.getNumber(), Map.of("code", h.getCode().name()));
+        String errors = String.join("; ", c.issues() == null ? List.of() : c.issues().stream().map(IssueService.NewIssue::description).toList());
+        notify.handoff(accept ? "HANDOFF_ACCEPTED" : "HANDOFF_RETURNED", h, t, List.of(h.getSenderId(), t.getAssigneeId()), accept ? c.comments() : errors);
         if (accept) taskService.closeIfHandedOver(t);
         else taskService.returnedByReceiver(t);
         return view(h);
@@ -156,8 +161,10 @@ public class HandoffService {
         Handoff h = find(id, companyId);
         WorkflowTask t = tasks.lock(h.getTaskId(), companyId).orElseThrow();
         if (!h.getSenderId().equals(CurrentUser.id())) access.require("workflow:manage");
+        boolean waiting = h.getStatus() == HandoffStatus.SENT;
         h.withdraw();
         handoffs.saveAndFlush(h);
+        if (waiting) notify.handoff("HANDOFF_WITHDRAWN", h, t, List.of(h.getReceiverId()), null);
         record("withdrawn", h, "Withdrew " + h.getNumber(), Map.of());
         if (t.getStatus() == TaskStatus.APPROVED) taskService.closeIfHandedOver(t);
         return view(h);

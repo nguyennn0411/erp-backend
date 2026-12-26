@@ -329,3 +329,13 @@ Mã lỗi chung: `INVALID_STATUS` 422 (sai thứ tự trạng thái), `CONCURREN
 | POST | `/tasks/{id}/block` · `unblock` · `cancel` | người làm hoặc `workflow:manage` · `workflow:manage` |
 | POST | `/tasks/{id}/qc` · `decision` · `receive` | người QC được giao · người duyệt · thành viên khác người làm (chỉ khi chưa bàn giao cho phòng nào). Lỗi gửi trong `issues: [{errorCode, severity, description}]` |
 | GET | `/queue?all`, `/qc-logs` | `workflow:read` |
+
+# Thông báo — `/api/v1/notifications`
+Chỉ hộp thư của chính người dùng trong công ty đang chọn; không cần quyền riêng.
+
+| Method | Path | Ghi chú |
+|---|---|---|
+| GET | `/?unread&page&size` | mới nhất trước |
+| GET | `/unread-count` | `{count}` |
+| POST | `/{id}/read` | 204 |
+| POST | `/read-all?upTo={seq}` | chỉ các tin tới `seq` đã thấy |

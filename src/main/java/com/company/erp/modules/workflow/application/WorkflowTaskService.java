@@ -112,6 +112,7 @@ public class WorkflowTaskService {
     private final QcLogRepository logs;
     private final HandoffRepository handoffs;
     private final IssueService issues;
+    private final WorkflowNotifier notify;
     private final TeamService team;
     private final DocumentNumbers numbers;
     private final AccessControl access;
@@ -119,12 +120,13 @@ public class WorkflowTaskService {
     private final Clock clock;
 
     public WorkflowTaskService(WorkflowTaskRepository tasks, WorkflowProductRepository products, QcLogRepository logs,
-            HandoffRepository handoffs, IssueService issues, TeamService team, DocumentNumbers numbers, AccessControl access, AuditPublisher audit, Clock clock) {
+            HandoffRepository handoffs, IssueService issues, WorkflowNotifier notify, TeamService team, DocumentNumbers numbers, AccessControl access, AuditPublisher audit, Clock clock) {
         this.tasks = tasks;
         this.products = products;
         this.logs = logs;
         this.handoffs = handoffs;
         this.issues = issues;
+        this.notify = notify;
         this.team = team;
         this.numbers = numbers;
         this.access = access;
@@ -195,6 +197,7 @@ public class WorkflowTaskService {
         if (waitsForC2(t, product)) t.block(BlockedKind.C2, WAITING_C2);
         tasks.saveAndFlush(t);
         record("created", t, "Created task " + t.getNumber() + " " + t.getName(), Map.of("status", t.getStatus().name()));
+        notify.task("TASK_ASSIGNED", t, List.of(t.getAssigneeId()), null);
         return detail(t);
     }
 
@@ -213,9 +216,20 @@ public class WorkflowTaskService {
             throw ErpException.badRequest("BLOCKED_NO_DEPENDENCY", "Unblock the task before removing the task it waits for");
         }
         validate(t.getCompanyId(), c, t);
+        UUID assignee = t.getAssigneeId();
+        UUID reviewer = t.getReviewerId();
+        UUID approver = t.getApproverId();
+        LocalDate deadline = t.getDeadline();
         apply(t, c);
         tasks.saveAndFlush(t);
         record("updated", t, "Updated task " + t.getNumber(), Map.of("assigneeId", t.getAssigneeId(), "deadline", t.getDeadline().toString()));
+        if (!t.getAssigneeId().equals(assignee)) notify.task("TASK_ASSIGNED", t, List.of(t.getAssigneeId()), null);
+        else if (!t.getDeadline().equals(deadline)) notify.task("TASK_RESCHEDULED", t, List.of(assignee), null);
+        if (t.getStatus() == TaskStatus.QC_PENDING) {
+            boolean passed = "PASS".equals(t.getQcResult());
+            if (!passed && !t.getReviewerId().equals(reviewer)) notify.task("QC_REQUESTED", t, List.of(t.getReviewerId()), t.getOutputVersion());
+            if (passed && !java.util.Objects.equals(t.getApproverId(), approver)) notify.task("APPROVAL_REQUESTED", t, notify.approvers(t), t.getOutputVersion());
+        }
         return detail(t);
     }
 
@@ -229,12 +243,17 @@ public class WorkflowTaskService {
         if (!waiting.isEmpty()) {
             throw ErpException.unprocessable("HAS_DEPENDENTS", "Other tasks wait for this one: " + String.join(", ", waiting));
         }
+        Set<UUID> concerned = new HashSet<>(List.of(t.getAssigneeId()));
+        if (t.getStatus() == TaskStatus.QC_PENDING) concerned.add(t.getReviewerId());
         for (Handoff h : handoffs.findByTaskIdInOrderByAttemptAsc(Set.of(t.getId()))) {
-            if (h.getStatus() == HandoffStatus.SENT) h.withdraw();
+            if (h.getStatus() != HandoffStatus.SENT) continue;
+            h.withdraw();
+            concerned.add(h.getReceiverId());
         }
         t.cancel(reason);
         tasks.saveAndFlush(t);
         record("cancelled", t, "Cancelled task " + t.getNumber(), Map.of("reason", reason.trim()));
+        notify.task("TASK_CANCELLED", t, concerned, reason);
         return detail(t);
     }
 
@@ -266,6 +285,7 @@ public class WorkflowTaskService {
         }
         t.submit(c.outputLink(), c.outputVersion());
         log(t, QcLevel.SELF_QC, new Counts(0, 0, c.minor(), List.of()), new CheckCommand(c.minor(), null, c.checklist(), c.comments(), null, List.of()));
+        notify.task("QC_REQUESTED", t, List.of(t.getReviewerId()), t.getOutputVersion());
         return saved("submitted", t, "Sent " + t.getNumber() + " " + t.getOutputVersion() + " to QC", Map.of("version", t.getOutputVersion()));
     }
 
@@ -285,6 +305,9 @@ public class WorkflowTaskService {
                     t.getStartDate(), t.getDeadline(), dep, t.getNotes());
         }
         t.block(kind, reason);
+        Set<UUID> concerned = notify.coordinators(t.getCompanyId());
+        concerned.add(t.getAssigneeId());
+        notify.task("TASK_BLOCKED", t, concerned, reason);
         return saved("blocked", t, "Blocked " + t.getNumber(), Map.of("kind", kind.name(), "reason", reason.trim()));
     }
 
@@ -298,6 +321,7 @@ public class WorkflowTaskService {
         }
         if (t.getBlockedKind() == BlockedKind.TASK) requireDependencyReady(t);
         release(t);
+        if (t.getStatus() != TaskStatus.BLOCKED) notify.task("TASK_UNBLOCKED", t, List.of(t.getAssigneeId()), null);
         return saved("unblocked", t, "Unblocked " + t.getNumber(), Map.of());
     }
 
@@ -319,8 +343,13 @@ public class WorkflowTaskService {
         QcResult result = counts.result();
         UUID log = log(t, QcLevel.LEADER_QC, counts, new CheckCommand(c.minor(), null, c.checklist(), c.comments(), c.evidence(), c.issues()));
         issues.raise(t, log, null, DetectedAt.LEADER_QC, found(c));
-        if (result == QcResult.FAIL) t.sentBack(true);
-        else t.qcPassed();
+        if (result == QcResult.FAIL) {
+            t.sentBack(true);
+            notify.task("TASK_RETURNED", t, List.of(t.getAssigneeId()), explain(c, counts));
+        } else {
+            t.qcPassed();
+            notify.task("APPROVAL_REQUESTED", t, notify.approvers(t), t.getOutputVersion());
+        }
         return saved("qc_checked", t, "QC " + result.name() + " for " + t.getNumber(), Map.of("result", result.name()));
     }
 
@@ -351,6 +380,11 @@ public class WorkflowTaskService {
             case REVISION_REQUIRED, REJECTED -> t.sentBack(false);
             case ON_HOLD -> t.block(BlockedKind.EXTERNAL, c.comments());
         }
+        notify.task(switch (c.decision()) {
+            case APPROVED -> "TASK_APPROVED";
+            case REVISION_REQUIRED, REJECTED -> "TASK_RETURNED";
+            case ON_HOLD -> "TASK_BLOCKED";
+        }, t, List.of(t.getAssigneeId()), c.decision() == Decision.APPROVED ? null : explain(c, counts));
         TaskDetail d = saved("decided", t, c.decision().name() + " " + t.getNumber(), Map.of("decision", c.decision().name()));
         if (t.getStatus() == TaskStatus.APPROVED) releaseDependents(t);
         return d;
@@ -373,6 +407,8 @@ public class WorkflowTaskService {
         receipt(t, c, null);
         if (c.decision() == Decision.APPROVED) t.done(team.today(t.getCompanyId()));
         else t.sentBack(false);
+        boolean accepted = c.decision() == Decision.APPROVED;
+        notify.task(accepted ? "TASK_DONE" : "TASK_RETURNED", t, List.of(t.getAssigneeId()), accepted ? null : explain(c, null));
         return saved("received", t, (c.decision() == Decision.APPROVED ? "Accepted " : "Returned ") + t.getNumber(),
                 Map.of("decision", c.decision().name()));
     }
@@ -402,11 +438,16 @@ public class WorkflowTaskService {
         t.done(team.today(t.getCompanyId()));
         tasks.saveAndFlush(t);
         record("received", t, t.getNumber() + " accepted by every receiving department", Map.of("decision", Decision.APPROVED.name()));
+        notify.task("TASK_DONE", t, List.of(t.getAssigneeId()), null);
     }
 
     /** Back to the sender; departments that already had this version get the repaired one again. */
     void returnedByReceiver(WorkflowTask t) {
-        handoffs.findByTaskIdInOrderByAttemptAsc(Set.of(t.getId())).forEach(Handoff::supersede);
+        for (Handoff h : handoffs.findByTaskIdInOrderByAttemptAsc(Set.of(t.getId()))) {
+            HandoffStatus before = h.getStatus();
+            h.supersede();
+            if (h.getStatus() != before) notify.handoff("HANDOFF_SUPERSEDED", h, t, List.of(h.getReceiverId()), null);
+        }
         t.sentBack(false);
         tasks.saveAndFlush(t);
         record("received", t, "Returned " + t.getNumber(), Map.of("decision", Decision.REVISION_REQUIRED.name()));
@@ -421,24 +462,32 @@ public class WorkflowTaskService {
 
     // ---------------------------------------------------------------- C2 gate (called by WorkflowProductService)
 
-    void onC2Complete(WorkflowProduct p) {
+    /** Releases what waited for C2; returns the people whose work can go on. */
+    Set<UUID> onC2Complete(WorkflowProduct p) {
+        Set<UUID> people = new HashSet<>();
         for (WorkflowTask t : tasks.findByCompanyIdAndProductIdOrderByNumberAsc(p.getCompanyId(), p.getId())) {
             if (t.getBlockedKind() != BlockedKind.C2) continue;
             t.unblock();
             tasks.save(t);
             record("unblocked", t, "Released " + t.getNumber() + ": C2 complete", Map.of());
+            people.add(t.getAssigneeId());
         }
         tasks.flush();
+        return people;
     }
 
-    void onC2Reopened(WorkflowProduct p) {
+    /** Stops running work; returns the people affected. */
+    Set<UUID> onC2Reopened(WorkflowProduct p) {
+        Set<UUID> people = new HashSet<>();
         for (WorkflowTask t : tasks.findByCompanyIdAndProductIdOrderByNumberAsc(p.getCompanyId(), p.getId())) {
             if (!t.getDepartment().needsC2() || !t.getStatus().active() || t.getStatus() == TaskStatus.BLOCKED) continue;
             t.block(BlockedKind.C2, WAITING_C2);
             tasks.save(t);
             record("blocked", t, "Blocked " + t.getNumber() + ": C2 reopened", Map.of("kind", "C2"));
+            people.add(t.getAssigneeId());
         }
         tasks.flush();
+        return people;
     }
 
     List<TaskView> views(UUID companyId, Collection<WorkflowTask> list) {
@@ -580,8 +629,13 @@ public class WorkflowTaskService {
 
     private void releaseDependents(WorkflowTask done) {
         for (WorkflowTask d : tasks.findByCompanyIdAndDependsOnIdOrderByNumberAsc(done.getCompanyId(), done.getId())) {
-            if (d.getBlockedKind() != BlockedKind.TASK) continue;
+            if (d.getBlockedKind() != BlockedKind.TASK) {
+                // not blocked by hand, it simply could not start before
+                if (d.getStatus() == TaskStatus.TODO) notify.task("TASK_UNBLOCKED", d, List.of(d.getAssigneeId()), null);
+                continue;
+            }
             release(d);
+            if (d.getStatus() != TaskStatus.BLOCKED) notify.task("TASK_UNBLOCKED", d, List.of(d.getAssigneeId()), null);
             tasks.save(d);
             record("unblocked", d, "Released " + d.getNumber() + ": " + done.getNumber() + " approved", Map.of());
         }
@@ -617,6 +671,12 @@ public class WorkflowTaskService {
 
     private static List<NewIssue> found(CheckCommand c) {
         return c.issues() == null ? List.of() : c.issues();
+    }
+
+    /** Why something was sent back: the comment, else the errors. */
+    private static String explain(CheckCommand c, Counts n) {
+        if (c.comments() != null && !c.comments().isBlank()) return c.comments();
+        return n == null ? String.join("; ", found(c).stream().map(NewIssue::description).toList()) : String.join("; ", n.texts());
     }
 
     private static void requireText(String s, String code, String message) {

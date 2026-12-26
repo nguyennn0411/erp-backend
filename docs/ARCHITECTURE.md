@@ -134,3 +134,5 @@ Docker Compose (profiles `app`, `proxy`, `monitoring`, `storage`), Caddy HTTPS +
 - **Sự cố** chặn ở một chỗ (`IssueService.blocking`): gửi QC, QC, duyệt và nhận bàn giao đều hỏi nó. C3 đổi trạng thái thì `WorkflowProduct.c3Changed` tự hủy phê duyệt không còn đủ điều kiện.
 - Trang Điều phối (`CoordinationService`) tính trực tiếp từ dữ liệu, không có bảng tổng hợp.
 - Hạn chót là ngày lịch theo múi giờ công ty.
+- **Thông báo:** `WorkflowNotifier` phát `NotificationEvent` (trong `shared`); module `notifications` lưu trong cùng transaction nên thao tác bị hủy thì không có tin. Module khác muốn báo chỉ cần phát event này và thêm nội dung cho `kind` ở giao diện. `ReminderService` chạy mỗi 10 phút, khóa chống trùng `daily:<ngày>` bảo đảm một tin mỗi ngày kể cả khi máy chủ tắt lúc 8:00; tắt bằng `ERP_JOBS_ENABLED=false`.
+- Chuông hỏi máy chủ mỗi 30 giây khi tab đang hiện, nên phiên không hết hạn do không thao tác chừng nào tab còn mở trước mặt.

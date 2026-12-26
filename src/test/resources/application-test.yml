@@ -21,6 +21,8 @@ erp:
     webhook-base-url: https://erp.test
     api-base-url: http://localhost:47613
     jobs-enabled: false
+  workflow:
+    reminders-enabled: false
 
 logging:
   level:

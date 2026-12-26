@@ -110,6 +110,8 @@ erp:
     redirect-uri: ${ERP_SHOPIFY_REDIRECT_URI:}
     webhook-base-url: ${ERP_SHOPIFY_WEBHOOK_BASE_URL:}
     jobs-enabled: ${ERP_JOBS_ENABLED:true}
+  workflow:
+    reminders-enabled: ${ERP_JOBS_ENABLED:true}
 
 logging:
   level:

@@ -23,6 +23,8 @@ import com.company.erp.modules.workflow.domain.C2Status;
 import com.company.erp.modules.workflow.domain.C3Code;
 import com.company.erp.modules.workflow.domain.C3Item;
 import com.company.erp.modules.workflow.domain.C3Status;
+import com.company.erp.modules.workflow.domain.Department;
+import com.company.erp.modules.workflow.domain.Escalation;
 import com.company.erp.modules.workflow.domain.LaunchDecision;
 import com.company.erp.modules.workflow.domain.Question;
 import com.company.erp.modules.workflow.domain.RoleCode;
@@ -93,6 +95,7 @@ public class WorkflowProductService {
     private final C2ItemRepository items;
     private final C3ItemRepository c3Items;
     private final IssueService issues;
+    private final WorkflowNotifier notify;
     private final QuestionRepository questions;
     private final WorkflowTaskRepository tasks;
     private final WorkflowTaskService taskService;
@@ -102,13 +105,14 @@ public class WorkflowProductService {
     private final AuditPublisher audit;
     private final Clock clock;
 
-    public WorkflowProductService(WorkflowProductRepository products, C2ItemRepository items, C3ItemRepository c3Items, IssueService issues,
+    public WorkflowProductService(WorkflowProductRepository products, C2ItemRepository items, C3ItemRepository c3Items, IssueService issues, WorkflowNotifier notify,
             QuestionRepository questions, WorkflowTaskRepository tasks, WorkflowTaskService taskService, TeamService team, ProductCatalog catalog, AccessControl access,
             AuditPublisher audit, Clock clock) {
         this.products = products;
         this.items = items;
         this.c3Items = c3Items;
         this.issues = issues;
+        this.notify = notify;
         this.questions = questions;
         this.tasks = tasks;
         this.taskService = taskService;
@@ -202,6 +206,9 @@ public class WorkflowProductService {
         products.save(p);
         questions.saveAndFlush(new Question(p.getCompanyId(), p.getId(), question, askedTo, CurrentUser.id(), clock.instant()));
         record("question_asked", p, "New question about " + p.getCode(), Map.of("askedTo", askedTo.trim()));
+        // "asked to" is free text; the product's owner sees to it, or R&D when it has none
+        notify.product("C2_QUESTION", p, p.getOwnerUserId() != null ? Set.of(p.getOwnerUserId()) : notify.members(p.getCompanyId(), m -> m.getDepartment() == Department.RND),
+                question);
         return detail(p);
     }
 
@@ -216,6 +223,7 @@ public class WorkflowProductService {
         questions.saveAndFlush(q);
         WorkflowProduct p = products.findByIdAndCompanyId(q.getProductId(), companyId).orElseThrow();
         record("question_answered", p, "Answered a question about " + p.getCode(), Map.of());
+        if (q.getAskedBy() != null) notify.product("C2_ANSWERED", p, Set.of(q.getAskedBy()), answer);
         return detail(p);
     }
 
@@ -228,6 +236,7 @@ public class WorkflowProductService {
         p.submitC2(CurrentUser.id(), clock.instant());
         products.saveAndFlush(p);
         record("c2_submitted", p, "Submitted C2 of " + p.getCode(), Map.of());
+        notify.product("C2_SUBMITTED", p, notify.approvers(p.getCompanyId()), null);
         return detail(p);
     }
 
@@ -241,7 +250,9 @@ public class WorkflowProductService {
         p.approveC2(CurrentUser.id(), clock.instant());
         products.saveAndFlush(p);
         record("c2_approved", p, "C2 of " + p.getCode() + " complete", Map.of());
-        taskService.onC2Complete(p);
+        Set<UUID> people = taskService.onC2Complete(p);
+        people.addAll(Arrays.asList(p.getC2SubmittedBy(), p.getOwnerUserId()));
+        notify.product("C2_APPROVED", p, people, null);
         return detail(p);
     }
 
@@ -253,10 +264,13 @@ public class WorkflowProductService {
         team.requireApprover(p.getCompanyId());
         if (reason == null || reason.isBlank()) throw ErpException.badRequest("REASON_REQUIRED", "A reason is required");
         boolean wasComplete = p.c2Complete();
+        UUID submitter = p.getC2SubmittedBy();
         p.reopenC2();
         products.saveAndFlush(p);
         record("c2_reopened", p, (wasComplete ? "Reopened" : "Rejected") + " C2 of " + p.getCode(), Map.of("reason", reason.trim()));
-        if (wasComplete) taskService.onC2Reopened(p);
+        Set<UUID> people = wasComplete ? taskService.onC2Reopened(p) : new java.util.HashSet<>();
+        people.addAll(Arrays.asList(submitter, p.getOwnerUserId()));
+        notify.product(wasComplete ? "C2_REOPENED" : "C2_REJECTED", p, people, reason);
         return detail(p);
     }
 
@@ -288,6 +302,7 @@ public class WorkflowProductService {
         if (before != p.getLaunchDecision()) {
             record("launch_revoked", p, "Launch decision of " + p.getCode() + " fell from " + before + " because " + code + " no longer passes",
                     Map.of("from", before.name(), "to", p.getLaunchDecision() == null ? "NONE" : p.getLaunchDecision().name()));
+            notify.product("LAUNCH_REVOKED", p, notify.members(p.getCompanyId(), m -> true), code + (note == null ? "" : ": " + note));
         }
         return detail(p);
     }
@@ -300,6 +315,7 @@ public class WorkflowProductService {
         team.requireMember(p.getCompanyId());
         requireC3(p, false);
         p.submitC3(CurrentUser.id(), clock.instant());
+        notify.product("C3_SUBMITTED", p, notify.approvers(p.getCompanyId()), null);
         return savedC3("c3_submitted", p, Map.of());
     }
 
@@ -311,6 +327,9 @@ public class WorkflowProductService {
         requireC3(p, ads);
         if (ads) p.approveAds(CurrentUser.id(), clock.instant());
         else p.approveWeb(CurrentUser.id(), clock.instant());
+        Set<UUID> people = notify.leaders(p.getCompanyId(), Escalation.DIRECTOR);
+        people.add(p.getC3PreparedBy());
+        notify.product(ads ? "C3_ADS_APPROVED" : "C3_WEB_APPROVED", p, people, null);
         return savedC3(ads ? "ads_approved" : "web_approved", p, Map.of());
     }
 
@@ -330,6 +349,7 @@ public class WorkflowProductService {
             if (!critical.isEmpty()) throw ErpException.unprocessable("CRITICAL_ISSUES_OPEN", "Critical issues are still open: " + String.join(", ", critical));
         }
         p.decideLaunch(decision, reason, reviewDate, me.getUserId(), clock.instant());
+        notify.product("LAUNCH_" + decision, p, notify.members(p.getCompanyId(), m -> true), reason);
         return savedC3("launch_decided", p, Map.of("decision", decision.name(), "reason", reason.trim()));
     }
 

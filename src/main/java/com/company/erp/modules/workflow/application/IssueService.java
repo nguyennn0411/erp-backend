@@ -61,15 +61,17 @@ public class IssueService {
 
     private final IssueRepository issues;
     private final WorkflowTaskRepository tasks;
+    private final WorkflowNotifier notify;
     private final TeamService team;
     private final DocumentNumbers numbers;
     private final AccessControl access;
     private final AuditPublisher audit;
 
-    public IssueService(IssueRepository issues, WorkflowTaskRepository tasks, TeamService team, DocumentNumbers numbers, AccessControl access,
+    public IssueService(IssueRepository issues, WorkflowTaskRepository tasks, WorkflowNotifier notify, TeamService team, DocumentNumbers numbers, AccessControl access,
             AuditPublisher audit) {
         this.issues = issues;
         this.tasks = tasks;
+        this.notify = notify;
         this.team = team;
         this.numbers = numbers;
         this.access = access;
@@ -101,6 +103,8 @@ public class IssueService {
         Issue i = issues.saveAndFlush(new Issue(numbers.nextDaily(companyId, "ISS", today), t, null, null, c.asset(), c.detectedAt(), CurrentUser.id(), today,
                 c.errorCode(), c.severity(), c.description(), ownerId, c.dueDate() == null ? today : c.dueDate()));
         record("reported", i, "Reported " + i.getNumber() + " on " + t.getNumber(), Map.of("severity", i.getSeverity().name(), "code", i.getErrorCode().name()));
+        notify.issue("ISSUE_ASSIGNED", i, t, List.of(ownerId), i.getDescription());
+        reportCritical(i, t);
         return view(i);
     }
 
@@ -109,7 +113,9 @@ public class IssueService {
         access.require("workflow:manage");
         Issue i = lock(id);
         requireInTeam(i.getCompanyId(), ownerId);
+        boolean changed = !i.getOwnerId().equals(ownerId);
         i.assign(ownerId, dueDate);
+        if (changed) notify.issue("ISSUE_ASSIGNED", i, task(i), List.of(ownerId), i.getDescription());
         return saved("assigned", i, Map.of("ownerId", ownerId, "dueDate", dueDate.toString()));
     }
 
@@ -124,6 +130,8 @@ public class IssueService {
     public IssueView repaired(UUID id, String rootCause, String repairAction) {
         Issue i = own(id);
         i.repaired(rootCause, repairAction);
+        WorkflowTask t = task(i);
+        notify.issue("ISSUE_RECHECK", i, t, List.of(i.getDetectedBy().equals(i.getOwnerId()) ? t.getReviewerId() : i.getDetectedBy()), repairAction);
         return saved("repaired", i, Map.of());
     }
 
@@ -138,6 +146,7 @@ public class IssueService {
         }
         if (!passed && (note == null || note.isBlank())) throw ErpException.badRequest("NOTE_REQUIRED", "Say what is still wrong");
         i.recheck(passed, me.getUserId(), team.today(i.getCompanyId()), note);
+        notify.issue(passed ? "ISSUE_CLOSED" : "ISSUE_REOPENED", i, task(i), List.of(i.getOwnerId()), passed ? i.getDescription() : note);
         return saved("rechecked", i, Map.of("result", passed ? "PASS" : "FAIL"));
     }
 
@@ -147,6 +156,7 @@ public class IssueService {
         Issue i = lock(id);
         team.requireMember(i.getCompanyId());
         i.escalate(level, reason);
+        notify.issue("ISSUE_ESCALATED", i, task(i), notify.leaders(i.getCompanyId(), level), reason);
         return saved("escalated", i, Map.of("level", level.name(), "reason", reason.trim()));
     }
 
@@ -157,6 +167,7 @@ public class IssueService {
         TeamMember me = team.requireApprover(i.getCompanyId());
         if (i.getOwnerId().equals(me.getUserId())) throw ErpException.forbidden("SELF_APPROVAL_FORBIDDEN", "Somebody else has to waive your issue");
         i.wontFix(reason, team.today(i.getCompanyId()));
+        notify.issue("ISSUE_WAIVED", i, task(i), List.of(i.getOwnerId(), i.getDetectedBy()), reason);
         return saved("waived", i, Map.of("reason", reason.trim()));
     }
 
@@ -179,6 +190,7 @@ public class IssueService {
             Issue i = issues.save(new Issue(numbers.nextDaily(t.getCompanyId(), "ISS", today), t, handoffId, qcLogId, null, at, CurrentUser.id(), today,
                     n.errorCode(), n.severity(), n.description(), t.getAssigneeId(), due));
             record("reported", i, "Reported " + i.getNumber() + " on " + t.getNumber(), Map.of("severity", i.getSeverity().name(), "code", i.getErrorCode().name()));
+            reportCritical(i, t);
         }
         issues.flush();
     }
@@ -218,6 +230,11 @@ public class IssueService {
         if (access.has("workflow:manage")) out.add("ASSIGN");
         if (work && !mine && me.mayApprove() && i.getSeverity() != Severity.CRITICAL) out.add("WONT_FIX");
         return out;
+    }
+
+    /** A critical issue is escalated from the start. The owner is told by the check that found it. */
+    private void reportCritical(Issue i, WorkflowTask t) {
+        if (i.getSeverity() == Severity.CRITICAL) notify.issue("ISSUE_ESCALATED", i, t, notify.leaders(i.getCompanyId(), Escalation.LEADER), i.getDescription());
     }
 
     private static boolean mayRecheck(Issue i, WorkflowTask t, TeamMember me) {
